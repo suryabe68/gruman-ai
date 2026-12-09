@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
+import { useAuth } from "@/context/AuthContext";
 import {
   Home,
   Sparkles,
@@ -65,6 +66,8 @@ interface GenerationItem {
 }
 
 function StudioContent() {
+  const router = useRouter();
+  const { user, consumeFreeSample, signOut } = useAuth();
   const searchParams = useSearchParams();
   const [activeMode, setActiveMode] = useState(MODES[0]);
   const [prompt, setPrompt] = useState("");
@@ -132,6 +135,24 @@ function StudioContent() {
 
   const handleGenerate = async () => {
     if (isGenerating) return;
+
+    // 1. Mandatory Sign-In Gate
+    if (!user) {
+      router.push("/auth");
+      return;
+    }
+
+    // 2. Zero-Loss Gate: 1 Free Sample Image only (t2i); Video/Audio or extra renders require Studio Access
+    const isFreeSampleEligible = activeMode.id === "t2i" && user.freeImageSampleLeft > 0;
+    if (!user.isProMember && !isFreeSampleEligible) {
+      setErrorMsg(
+        user.freeImageSampleLeft === 0 && activeMode.id === "t2i"
+          ? "Your 1 complimentary sample image has been used. Unlock Studio Credits to continue generating."
+          : `${activeMode.label} requires active Studio Credits (1 free sample applies to Text-to-Image only).`
+      );
+      return;
+    }
+
     setIsGenerating(true);
     setErrorMsg(null);
 
@@ -173,6 +194,9 @@ function StudioContent() {
 
         setCurrentResult(newItem);
         setHistory((prev) => [newItem, ...prev]);
+        if (!user.isProMember && activeMode.id === "t2i" && user.freeImageSampleLeft > 0) {
+          consumeFreeSample();
+        }
       }
     } catch {
       setErrorMsg("Network error while connecting to GRUMAN Engine.");
@@ -241,14 +265,41 @@ function StudioContent() {
         </div>
 
         <div className="flex flex-col items-center gap-3">
-          <div className="flex flex-col items-center gap-0.5 text-[10px] text-neutral-400">
+          <Link
+            href="/studio"
+            className="flex flex-col items-center gap-0.5 text-[10px] text-neutral-400 transition hover:text-[#DDCAAF]"
+          >
             <Code2 className="h-4 w-4" />
             <span>API</span>
-          </div>
+          </Link>
 
-          <div className="flex w-13 flex-col items-center justify-center rounded-xl border border-[#DDCAAF]/20 bg-[#0D0D10] py-2 text-[10px] font-semibold text-[#DDCAAF]">
-            <User className="mb-0.5 h-3.5 w-3.5 text-[#1393CB]" />
-            Guest
+          {user ? (
+            <button
+              type="button"
+              onClick={signOut}
+              title="Click to Sign Out"
+              className="flex w-13 flex-col items-center justify-center rounded-xl border border-[#1393CB]/50 bg-[#1393CB]/15 py-2 text-[10px] font-bold text-white transition hover:border-red-400"
+            >
+              <span className="mb-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#1393CB] text-[10px] font-extrabold text-black">
+                {user.name[0]}
+              </span>
+              <span className="max-w-[46px] truncate">{user.name}</span>
+            </button>
+          ) : (
+            <Link
+              href="/auth"
+              className="flex w-13 flex-col items-center justify-center rounded-xl border border-[#DDCAAF]/20 bg-[#0D0D10] py-2 text-[10px] font-semibold text-[#DDCAAF] transition hover:border-[#1393CB] hover:text-white"
+            >
+              <User className="mb-0.5 h-3.5 w-3.5 text-[#1393CB]" />
+              Sign In
+            </Link>
+          )}
+
+          <div className="w-13 rounded-xl border border-[#6D2C15] bg-[#6D2C15]/25 py-1.5 text-center">
+            <p className="text-[9px] text-[#DDCAAF]/80">Sample</p>
+            <p className="text-[10px] font-bold text-[#1393CB]">
+              {user ? `${user.freeImageSampleLeft} Left` : "1 Free"}
+            </p>
           </div>
         </div>
       </aside>
