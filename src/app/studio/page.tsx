@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import CreditModal from "@/components/CreditModal";
+import PromptReferenceDropdown from "@/components/PromptReferenceDropdown";
+import AccountPopover from "@/components/AccountPopover";
 import {
   Home,
   Sparkles,
@@ -285,27 +287,7 @@ function StudioContent() {
             <span>API</span>
           </Link>
 
-          {user ? (
-            <button
-              type="button"
-              onClick={signOut}
-              title="Click to Sign Out"
-              className="flex w-13 flex-col items-center justify-center rounded-xl border border-[#1393CB]/50 bg-[#1393CB]/15 py-2 text-[10px] font-bold text-white transition hover:border-red-400"
-            >
-              <span className="mb-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#1393CB] text-[10px] font-extrabold text-black">
-                {user.name[0]}
-              </span>
-              <span className="max-w-[46px] truncate">{user.name}</span>
-            </button>
-          ) : (
-            <Link
-              href="/auth"
-              className="flex w-13 flex-col items-center justify-center rounded-xl border border-[#DDCAAF]/20 bg-[#0D0D10] py-2 text-[10px] font-semibold text-[#DDCAAF] transition hover:border-[#1393CB] hover:text-white"
-            >
-              <User className="mb-0.5 h-3.5 w-3.5 text-[#1393CB]" />
-              Sign In
-            </Link>
-          )}
+          <AccountPopover onOpenCredits={() => setShowCreditsModal(true)} />
 
           <button
             type="button"
@@ -463,13 +445,32 @@ function StudioContent() {
                 <Sparkles className="h-3 w-3" /> Director Mode
               </span>
             </div>
-            <textarea
-              rows={3}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder={`Describe your ${activeMode.label.toLowerCase()} scene...`}
-              className="w-full rounded-xl border border-[#DDCAAF]/15 bg-[#0D0D11] p-3 text-xs leading-relaxed text-white placeholder-neutral-600 focus:border-[#1393CB] focus:outline-none"
-            />
+            <div className="relative flex-1">
+  {(() => {
+    const match = prompt.match(/(?:^|\s)(@[a-zA-Z0-9_]*)$/);
+    if (!match) return null;
+    return (
+      <PromptReferenceDropdown
+        query={match[1]}
+        onSelect={(tag) => {
+          setPrompt((prev) =>
+            prev.replace(/(?:^|\s)(@[a-zA-Z0-9_]*)$/, (m) =>
+              m.startsWith(" ") ? ` ${tag} ` : `${tag} `
+            )
+          );
+        }}
+      />
+    );
+  })()}
+
+  <textarea
+    value={prompt}
+    onChange={(e) => setPrompt(e.target.value)}
+    placeholder={`Describe your ${activeMode.label.toLowerCase()} scene, or type @ to reference assets...`}
+    rows={2}
+    className="w-full resize-none bg-transparent text-xs text-white placeholder-neutral-500 focus:outline-none sm:text-sm"
+  />
+</div>
           </div>
 
           {/* 4. Resolution & Output Count */}
