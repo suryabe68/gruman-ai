@@ -6,6 +6,7 @@ interface UserProfile {
   name: string;
   email: string;
   freeImageSampleLeft: number;
+  credits: number;
   isProMember: boolean;
 }
 
@@ -15,10 +16,11 @@ interface AuthContextType {
   signInWithEmail: (email: string) => void;
   signOut: () => void;
   consumeFreeSample: () => void;
+  addCredits: (amount: number) => void;
+  deductCredits: (amount: number) => boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
 const STORAGE_KEY = "gruman_ai_user_v1";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -28,7 +30,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        setUser(JSON.parse(saved));
+        const parsed = JSON.parse(saved);
+        setUser({ credits: 0, ...parsed });
       }
     } catch {
       // ignore storage errors
@@ -53,6 +56,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       name: "Creator Studio",
       email: "creator@gruman.ai",
       freeImageSampleLeft: 1,
+      credits: 0,
       isProMember: false,
     });
   };
@@ -63,6 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       name: displayName.charAt(0).toUpperCase() + displayName.slice(1),
       email,
       freeImageSampleLeft: 1,
+      credits: 0,
       isProMember: false,
     });
   };
@@ -79,9 +84,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const addCredits = (amount: number) => {
+    if (!user) return;
+    persistUser({
+      ...user,
+      credits: (user.credits || 0) + amount,
+      isProMember: true,
+    });
+  };
+
+  const deductCredits = (amount: number): boolean => {
+    if (!user || (user.credits || 0) < amount) return false;
+    persistUser({
+      ...user,
+      credits: user.credits - amount,
+    });
+    return true;
+  };
+
   return (
     <AuthContext.Provider
-      value={{ user, signInWithGoogle, signInWithEmail, signOut, consumeFreeSample }}
+      value={{
+        user,
+        signInWithGoogle,
+        signInWithEmail,
+        signOut,
+        consumeFreeSample,
+        addCredits,
+        deductCredits,
+      }}
     >
       {children}
     </AuthContext.Provider>

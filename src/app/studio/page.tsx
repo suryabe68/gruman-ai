@@ -4,6 +4,7 @@ import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import CreditModal from "@/components/CreditModal";
 import {
   Home,
   Sparkles,
@@ -67,7 +68,9 @@ interface GenerationItem {
 
 function StudioContent() {
   const router = useRouter();
-  const { user, consumeFreeSample, signOut } = useAuth();
+  const { user, consumeFreeSample, deductCredits, signOut } = useAuth();
+  const [showCreditsModal, setShowCreditsModal] = useState(false);
+  const [modalReason, setModalReason] = useState<string | undefined>();
   const searchParams = useSearchParams();
   const [activeMode, setActiveMode] = useState(MODES[0]);
   const [prompt, setPrompt] = useState("");
@@ -142,17 +145,24 @@ function StudioContent() {
       return;
     }
 
-    // 2. Zero-Loss Gate: 1 Free Sample Image only (t2i); Video/Audio or extra renders require Studio Access
-    const isFreeSampleEligible = activeMode.id === "t2i" && user.freeImageSampleLeft > 0;
-    if (!user.isProMember && !isFreeSampleEligible) {
-      setErrorMsg(
-        user.freeImageSampleLeft === 0 && activeMode.id === "t2i"
-          ? "Your 1 complimentary sample image has been used. Unlock Studio Credits to continue generating."
-          : `${activeMode.label} requires active Studio Credits (1 free sample applies to Text-to-Image only).`
+    const creditCost = activeMode.id.includes("v")
+      ? 15
+      : activeMode.id.includes("a")
+      ? 3
+      : 2;
+
+    const isFreeSampleEligible =
+      activeMode.id === "t2i" && user.freeImageSampleLeft > 0;
+
+    if (!isFreeSampleEligible && (user.credits || 0) < creditCost) {
+      setModalReason(
+        `${activeMode.label} requires ${creditCost} Credits (Your balance: ${
+          user.credits || 0
+        } Cr).`
       );
+      setShowCreditsModal(true);
       return;
     }
-
     setIsGenerating(true);
     setErrorMsg(null);
 
@@ -194,8 +204,10 @@ function StudioContent() {
 
         setCurrentResult(newItem);
         setHistory((prev) => [newItem, ...prev]);
-        if (!user.isProMember && activeMode.id === "t2i" && user.freeImageSampleLeft > 0) {
+        if (isFreeSampleEligible) {
           consumeFreeSample();
+        } else {
+          deductCredits(creditCost);
         }
       }
     } catch {
@@ -295,12 +307,26 @@ function StudioContent() {
             </Link>
           )}
 
-          <div className="w-13 rounded-xl border border-[#6D2C15] bg-[#6D2C15]/25 py-1.5 text-center">
-            <p className="text-[9px] text-[#DDCAAF]/80">Sample</p>
-            <p className="text-[10px] font-bold text-[#1393CB]">
-              {user ? `${user.freeImageSampleLeft} Left` : "1 Free"}
+          <button
+            type="button"
+            onClick={() => {
+              setModalReason(undefined);
+              setShowCreditsModal(true);
+            }}
+            className="w-13 rounded-xl border border-[#6D2C15] bg-[#6D2C15]/25 py-1.5 text-center transition hover:border-[#1393CB]"
+            title="Top Up Credits"
+          >
+            <p className="text-[9px] text-[#DDCAAF]/80">
+              {user && user.credits > 0 ? "Credits" : "Sample"}
             </p>
-          </div>
+            <p className="text-[10px] font-bold text-[#1393CB]">
+              {user
+                ? user.credits > 0
+                  ? `${user.credits} Cr`
+                  : `${user.freeImageSampleLeft} Left`
+                : "1 Free"}
+            </p>
+          </button>
         </div>
       </aside>
 
@@ -784,6 +810,11 @@ function StudioContent() {
           )}
         </main>
       </div>
+      <CreditModal
+        isOpen={showCreditsModal}
+        onClose={() => setShowCreditsModal(false)}
+        reason={modalReason}
+      />
     </div>
   );
 }

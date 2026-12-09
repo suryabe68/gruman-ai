@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import CreditModal from "@/components/CreditModal";
 import {
   Home,
   Sparkles,
@@ -127,6 +128,7 @@ const EXPLORE_FEED = [
 
 export default function GrumanAppHome() {
   const { user, signOut } = useAuth();
+  const [showCreditsModal, setShowCreditsModal] = useState(false);
   const router = useRouter();
   useEffect(() => {
     const saved = localStorage.getItem("gruman_ai_user_v1");
@@ -261,15 +263,23 @@ export default function GrumanAppHome() {
             </Link>
           )}
 
-          <Link
-            href={user ? "/studio?mode=t2i" : "/auth"}
+         <button
+            type="button"
+            onClick={() => setShowCreditsModal(true)}
             className="w-13 rounded-xl border border-[#6D2C15] bg-[#6D2C15]/25 py-1.5 text-center transition hover:border-[#1393CB]"
+            title="Top Up Credits"
           >
-            <p className="text-[9px] text-[#DDCAAF]/80">Sample</p>
-            <p className="text-[10px] font-bold text-[#1393CB]">
-              {user ? `${user.freeImageSampleLeft} Left` : "1 Free"}
+            <p className="text-[9px] text-[#DDCAAF]/80">
+              {user && user.credits > 0 ? "Credits" : "Sample"}
             </p>
-          </Link>
+            <p className="text-[10px] font-bold text-[#1393CB]">
+              {user
+                ? user.credits > 0
+                  ? `${user.credits} Cr`
+                  : `${user.freeImageSampleLeft} Left`
+                : "1 Free"}
+            </p>
+          </button>
         </div>
       </aside>
 
@@ -795,6 +805,10 @@ export default function GrumanAppHome() {
           </div>
         </section>
       </div>
+      <CreditModal
+        isOpen={showCreditsModal}
+        onClose={() => setShowCreditsModal(false)}
+      />
     </div>
   );
 }
