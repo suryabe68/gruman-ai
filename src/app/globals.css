@@ -6,16 +6,26 @@
   --accent-blue: #1393cb;
   --sand-secondary: #ddcaaf;
   --brown-accent: #6d2c15;
+  /* Saved in library — apply only when requested */
+  --accent-magenta: #ff36a6;
 }
 
 body {
   background-color: var(--bg-primary);
   color: #ffffff;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
   overflow-x: hidden;
 }
 
-/* Custom sleek scrollbar */
+h1, h2, .font-display {
+  font-family: var(--font-display), sans-serif;
+  letter-spacing: 0.03em;
+}
+
+.font-mono {
+  font-family: var(--font-mono), monospace;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
 }
