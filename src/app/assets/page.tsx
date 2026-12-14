@@ -1,13 +1,14 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
-  loadVaultAssets,
   saveVaultAssets,
+  getVaultSnapshot,
+  getVaultServerSnapshot,
+  subscribeVaultAssets,
   AssetItem,
   MediaType,
-  INITIAL_ASSETS,
 } from "@/lib/assetsStore";
 import {
   Home,
@@ -37,7 +38,11 @@ type SortOption = "newest" | "az" | "favorites";
 const MAX_PROTOTYPE_BYTES = 3.5 * 1024 * 1024; // 3.5 MB browser localStorage guard
 
 export default function GrumanAssetsPage() {
-  const [assets, setAssets] = useState<AssetItem[]>(INITIAL_ASSETS);
+  const assets = useSyncExternalStore(
+  subscribeVaultAssets,
+  getVaultSnapshot,
+  getVaultServerSnapshot
+);
   const [activeTab, setActiveTab] = useState<AssetCategory>("all");
   const [typeFilter, setTypeFilter] = useState<"all" | MediaType>("all");
   const [sortBy, setSortBy] = useState<SortOption>("newest");
@@ -45,23 +50,23 @@ export default function GrumanAssetsPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setAssets(loadVaultAssets());
-  }, []);
+  const updateAssets = (
+  updater: (prev: AssetItem[]) => AssetItem[]
+): boolean => {
+  try {
+    const next = updater(getVaultSnapshot());
 
-  const updateAssets = (updater: (prev: AssetItem[]) => AssetItem[]): boolean => {
-    try {
-      const next = updater(assets);
-      saveVaultAssets(next);
-      setAssets(next);
-      return true;
-    } catch {
-      setUploadError(
-        "Browser local storage quota exceeded. Delete unused items before uploading larger files."
-      );
-      return false;
-    }
-  };
+    saveVaultAssets(next);
+
+    return true;
+  } catch {
+    setUploadError(
+      "Unable to save assets. Browser storage may be full or unavailable."
+    );
+
+    return false;
+  }
+};
 
   const handleToggleStar = (id: string) => {
     updateAssets((prev) =>

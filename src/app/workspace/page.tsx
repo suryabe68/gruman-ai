@@ -105,7 +105,7 @@ export default function GrumanAppHome() {
     if (!saved) {
       router.replace("/auth?redirect=/workspace");
     }
-  }, [router]);
+  }, [router, user]);
 
   const [selectedModality, setSelectedModality] = useState(MODALITY_OPTIONS[0]);
   const [showModeMenu, setShowModeMenu] = useState(false);

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, Suspense } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
@@ -18,28 +18,48 @@ import {
 function AuthContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTarget = searchParams.get("redirect") || "/workspace";
+  const requestedRedirect = searchParams.get("redirect");
 
-  const { signInWithGoogle, signInWithEmail } = useAuth();
+  const allowedRedirects = [
+  "/workspace",
+  "/studio",
+  "/assets",
+];
+
+const redirectTarget =
+  requestedRedirect && allowedRedirects.includes(requestedRedirect)
+    ? requestedRedirect
+    : "/workspace";
+
+ const {
+  user,
+  signInWithGoogle,
+  signInWithEmail,
+} = useAuth();
   const [email, setEmail] = useState("");
   const [step, setStep] = useState<"email" | "otp">("email");
   const [otp, setOtp] = useState("");
+  useEffect(() => {
+  if (user) {
+    router.replace(redirectTarget);
+  }
+}, [user, router, redirectTarget]);
 
-  const handleGoogleLogin = () => {
-    signInWithGoogle();
-    router.push(redirectTarget);
-  };
+const handleGoogleLogin = () => {
+  signInWithGoogle();
+};
 
-  const handleEmailSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim()) return;
-    if (step === "email") {
-      setStep("otp");
-    } else {
-      signInWithEmail(email.trim());
-      router.push(redirectTarget);
-    }
-  };
+const handleEmailSubmit = (e: React.FormEvent) => {
+  e.preventDefault();
+
+  if (!email.trim()) return;
+
+  if (step === "email") {
+    setStep("otp");
+  } else {
+    signInWithEmail(email.trim());
+  }
+};
 
   return (
     <div className="flex min-h-screen w-full bg-[#000000] text-white selection:bg-[#1393CB] selection:text-black">

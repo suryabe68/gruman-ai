@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, Suspense } from "react";
+import React, { useState, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
@@ -140,36 +140,76 @@ function StudioContent() {
 
   const [currentResult, setCurrentResult] = useState<GenerationItem | null>(null);
   const [history, setHistory] = useState<GenerationItem[]>([]);
+  const currentSearch = searchParams.toString();
 
-  useEffect(() => {
-    const urlMode = searchParams.get("mode");
-    const urlPrompt = searchParams.get("prompt");
-    const urlRatio = searchParams.get("ratio");
-    const urlRes = searchParams.get("res");
-    const urlDuration = searchParams.get("duration");
-    const urlCount = searchParams.get("count");
-    const urlCamera = searchParams.get("camera");
+  const [previousSearch, setPreviousSearch] =
+  useState<string | null>(null);
 
-    if (urlMode) {
-      const found = MODES.find((m) => m.id === urlMode);
-      if (found) setActiveMode(found);
+  if (previousSearch !== currentSearch) {
+  setPreviousSearch(currentSearch);
+
+  const urlMode = searchParams.get("mode");
+  const urlPrompt = searchParams.get("prompt");
+  const urlRatio = searchParams.get("ratio");
+  const urlRes = searchParams.get("res");
+  const urlDuration = searchParams.get("duration");
+  const urlCount = searchParams.get("count");
+  const urlCamera = searchParams.get("camera");
+
+  if (urlMode) {
+    const found = MODES.find((m) => m.id === urlMode);
+
+    if (found) {
+      setActiveMode(found);
     }
-    if (urlPrompt) setPrompt(urlPrompt);
-    if (urlRatio && ASPECT_RATIOS.includes(urlRatio)) setAspectRatio(urlRatio);
-    if (urlRes && RESOLUTIONS.includes(urlRes)) setResolution(urlRes);
-    if (urlDuration) setDurationSec(Number(urlDuration) || 5);
-    if (urlCount) setOutputCount(Number(urlCount) || 1);
-    if (urlCamera && CAMERA_MOTIONS.some((c) => c.id === urlCamera)) {
-      setCameraMotion(urlCamera);
-    }
-  }, [searchParams]);
+  }
 
-  // Reset media playback metrics whenever result changes
-  useEffect(() => {
-    setMediaCurrentTime(0);
-    setMediaRealDuration(durationSec);
-    setIsPlayingMedia(currentResult?.type === "video");
-  }, [currentResult, durationSec]);
+  if (urlPrompt) {
+    setPrompt(urlPrompt);
+  }
+
+  if (urlRatio && ASPECT_RATIOS.includes(urlRatio)) {
+    setAspectRatio(urlRatio);
+  }
+
+  if (urlRes && RESOLUTIONS.includes(urlRes)) {
+    setResolution(urlRes);
+  }
+
+  if (urlDuration) {
+    setDurationSec(Number(urlDuration) || 5);
+  }
+
+  if (urlCount) {
+    setOutputCount(Number(urlCount) || 1);
+  }
+
+  if (
+    urlCamera &&
+    CAMERA_MOTIONS.some((c) => c.id === urlCamera)
+  ) {
+    setCameraMotion(urlCamera);
+  }
+}
+
+// Reset media playback metrics when the result changes
+const [previousResult, setPreviousResult] =
+  useState<GenerationItem | null>(null);
+
+const [previousDuration, setPreviousDuration] =
+  useState(durationSec);
+
+if (
+  previousResult !== currentResult ||
+  previousDuration !== durationSec
+) {
+  setPreviousResult(currentResult);
+  setPreviousDuration(durationSec);
+
+  setMediaCurrentTime(0);
+  setMediaRealDuration(durationSec);
+  setIsPlayingMedia(currentResult?.type === "video");
+}
 
   const handleToggleMediaPlay = () => {
     const el = mediaRef.current;
@@ -325,7 +365,7 @@ function StudioContent() {
     setErrorMsg(null);
 
     const progressTimer = setInterval(() => {
-      setRenderProgress((prev) => (prev < 92 ? prev + 8 : prev));
+      setRenderProgress((prev) => Math.min(prev + 8, 92));
     }, 350);
 
     try {
@@ -351,12 +391,24 @@ function StudioContent() {
 
       const data = await res.json();
 
-      if (!res.ok) {
-        setErrorMsg(data.error || "Generation failed");
-        clearInterval(progressTimer);
-        setIsGenerating(false);
-        return;
-      }
+    if (!res.ok) {
+  setErrorMsg(
+    typeof data?.error === "string"
+      ? data.error
+      : "Generation failed. Please try again."
+  );
+  return;
+}
+
+      if (
+  typeof data?.outputUrl !== "string" ||
+  !data.outputUrl.trim()
+) {
+  setErrorMsg(
+    "Generation completed without a valid output. Please try again."
+  );
+  return;
+}
 
       if (data.outputUrl) {
         setRenderProgress(100);

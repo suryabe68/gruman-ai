@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useSyncExternalStore } from "react";
 import { Image as ImageIcon, UserCheck, AudioLines, Sparkles } from "lucide-react";
-import { loadVaultAssets, AssetItem } from "@/lib/assetsStore";
+import {
+  subscribeVaultAssets,
+  getVaultSnapshot,
+  getVaultServerSnapshot,
+} from "@/lib/assetsStore";
 
 export interface ReferenceAssetItem {
   tag: string;
@@ -20,23 +24,23 @@ export default function PromptReferenceDropdown({
   query,
   onSelect,
 }: PromptReferenceDropdownProps) {
-  const [vaultItems, setVaultItems] = useState<ReferenceAssetItem[]>([]);
+const assets = useSyncExternalStore(
+  subscribeVaultAssets,
+  getVaultSnapshot,
+  getVaultServerSnapshot
+);
 
-  useEffect(() => {
-    const assets: AssetItem[] = loadVaultAssets();
-    const mapped: ReferenceAssetItem[] = assets.map((a) => ({
-      tag: a.handle,
-      label: a.title,
-      category:
-        a.type === "audio"
-          ? "Audio"
-          : a.category === "references"
-          ? "Character"
-          : "Image",
-      preview: a.type !== "audio" ? a.url : undefined,
-    }));
-    setVaultItems(mapped);
-  }, []);
+const vaultItems: ReferenceAssetItem[] = assets.map((a) => ({
+  tag: a.handle,
+  label: a.title,
+  category:
+    a.type === "audio"
+      ? "Audio"
+      : a.category === "references"
+      ? "Character"
+      : "Image",
+  preview: a.type !== "audio" ? a.url : undefined,
+}));
 
   const cleanQuery = query.replace(/^@/, "").toLowerCase();
   const filtered = vaultItems.filter(

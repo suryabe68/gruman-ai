@@ -1,6 +1,10 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, {
+  createContext,
+  useContext,
+  useSyncExternalStore,
+} from "react";
 
 interface UserProfile {
   name: string;
@@ -22,34 +26,88 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const STORAGE_KEY = "gruman_ai_user_v1";
+const AUTH_EVENT = "gruman-auth-updated";
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserProfile | null>(null);
+let cachedRaw: string | null | undefined;
+let cachedUser: UserProfile | null = null;
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        setUser({ credits: 0, ...parsed });
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
-  const persistUser = (profile: UserProfile | null) => {
-    setUser(profile);
-    try {
-      if (profile) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    } catch {
-      // ignore
+function subscribeAuth(onStoreChange: () => void): () => void {
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY || event.key === null) {
+      onStoreChange();
     }
   };
+
+  window.addEventListener("storage", handleStorage);
+  window.addEventListener(AUTH_EVENT, onStoreChange);
+
+  return () => {
+    window.removeEventListener("storage", handleStorage);
+    window.removeEventListener(AUTH_EVENT, onStoreChange);
+  };
+}
+
+function getAuthSnapshot(): UserProfile | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+
+    if (raw !== cachedRaw) {
+      cachedRaw = raw;
+      cachedUser = null;
+
+      if (raw) {
+        const parsed = JSON.parse(raw);
+
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          typeof parsed.email === "string"
+        ) {
+          cachedUser = {
+            credits: 0,
+            ...parsed,
+          };
+        }
+      }
+    }
+
+    return cachedUser;
+  } catch {
+    return null;
+  }
+}
+
+function getAuthServerSnapshot(): UserProfile | null {
+  return null;
+}
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+const user = useSyncExternalStore(
+  subscribeAuth,
+  getAuthSnapshot,
+  getAuthServerSnapshot
+);
+
+const persistUser = (profile: UserProfile | null) => {
+  try {
+    if (profile) {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(profile)
+      );
+    } else {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+
+    window.dispatchEvent(new Event(AUTH_EVENT));
+  } catch (error) {
+    console.error("Unable to persist demo session.", error);
+  }
+};
 
   const signInWithGoogle = () => {
     persistUser({

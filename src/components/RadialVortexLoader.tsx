@@ -64,9 +64,9 @@ export const RadialVortexLoader: React.FC<RadialVortexLoaderProps> = ({
 
           const r = baseRadius * (1 + wave1 + wave2 + flare);
 
-          let x = r * sinV * Math.cos(u);
-          let y = r * cosV;
-          let z = r * sinV * Math.sin(u);
+          const x = r * sinV * Math.cos(u);
+          const y = r * cosV;
+          const z = r * sinV * Math.sin(u);
 
           const rotY = time * 0.45;
           const x1 = x * Math.cos(rotY) - z * Math.sin(rotY);

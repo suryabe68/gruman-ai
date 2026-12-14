@@ -96,17 +96,58 @@ export function loadVaultAssets(): AssetItem[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ASSETS;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_ASSETS;
+    return Array.isArray(parsed) ? parsed : INITIAL_ASSETS;
   } catch {
     return INITIAL_ASSETS;
   }
 }
 
-export function saveVaultAssets(items: AssetItem[]) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    // Ignore storage quota errors for very large base64 files
+export function saveVaultAssets(items: AssetItem[]): void {
+  if (typeof window === "undefined") {
+    throw new Error("Asset storage is unavailable on the server.");
   }
+
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  window.dispatchEvent(new Event("gruman-vault-updated"));
+}
+export function subscribeVaultAssets(
+  onStoreChange: () => void
+): () => void {
+  const handleStorageChange = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY || event.key === null) {
+      onStoreChange();
+    }
+  };
+
+  window.addEventListener("storage", handleStorageChange);
+  window.addEventListener("gruman-vault-updated", onStoreChange);
+
+  return () => {
+    window.removeEventListener("storage", handleStorageChange);
+    window.removeEventListener("gruman-vault-updated", onStoreChange);
+  };
+}
+
+let cachedRaw: string | null | undefined;
+let cachedAssets: AssetItem[] = INITIAL_ASSETS;
+
+export function getVaultSnapshot(): AssetItem[] {
+  if (typeof window === "undefined") return INITIAL_ASSETS;
+
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+
+    if (raw !== cachedRaw) {
+      cachedRaw = raw;
+      cachedAssets = loadVaultAssets();
+    }
+
+    return cachedAssets;
+  } catch {
+    return INITIAL_ASSETS;
+  }
+}
+
+export function getVaultServerSnapshot(): AssetItem[] {
+  return INITIAL_ASSETS;
 }

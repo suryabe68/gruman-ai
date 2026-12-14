@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
-import { LogOut, Zap, FolderOpen, User, Sparkles } from "lucide-react";
+import { LogOut, Zap, FolderOpen, User, } from "lucide-react";
 
 interface AccountPopoverProps {
   onOpenCredits: () => void;
