@@ -1,7 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import {
+  loadVaultAssets,
+  saveVaultAssets,
+  AssetItem,
+  MediaType,
+  INITIAL_ASSETS,
+} from "@/lib/assetsStore";
 import {
   Home,
   Sparkles,
@@ -10,7 +17,6 @@ import {
   Upload,
   Search,
   Star,
-  Copy,
   Check,
   ArrowRight,
   Play,
@@ -21,114 +27,51 @@ import {
   Code2,
   User,
   AtSign,
+  AlertTriangle,
+  X,
 } from "lucide-react";
 
 type AssetCategory = "all" | "references" | "favorites" | "starter";
-type MediaType = "image" | "video" | "audio";
+type SortOption = "newest" | "az" | "favorites";
 
-interface AssetItem {
-  id: string;
-  title: string;
-  handle: string;
-  type: MediaType;
-  modeTag: string;
-  category: "creations" | "references" | "starter";
-  starred: boolean;
-  url: string;
-  prompt: string;
-  date: string;
-}
-
-const INITIAL_ASSETS: AssetItem[] = [
-  {
-    id: "1",
-    title: "Solaris Desert Traveler",
-    handle: "@solaris_hero",
-    type: "image",
-    modeTag: "T2I • FLUX PRO",
-    category: "creations",
-    starred: true,
-    url: "https://images.unsplash.com/photo-1509316785289-025f5b846b35?q=80&w=800&auto=format&fit=crop",
-    prompt: "A lone traveler standing above golden dunes at dusk, 8k cinematic",
-    date: "Today",
-  },
-  {
-    id: "2",
-    title: "Cyber Editorial Portrait",
-    handle: "@aria_subject",
-    type: "image",
-    modeTag: "REF • SUBJECT",
-    category: "references",
-    starred: true,
-    url: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=800&auto=format&fit=crop",
-    prompt: "Editorial studio portrait with warm sand key light, sharp eyes",
-    date: "Today",
-  },
-  {
-    id: "3",
-    title: "Midnight Neon Alley",
-    handle: "@tokyo_scene",
-    type: "video",
-    modeTag: "T2V • KLING 1.6",
-    category: "creations",
-    starred: false,
-    url: "https://images.unsplash.com/photo-1542051841857-5f90071e7989?q=80&w=800&auto=format&fit=crop",
-    prompt: "Slow dolly push through rain-slicked midnight alleyway",
-    date: "Yesterday",
-  },
-  {
-    id: "4",
-    title: "Deep Cinema Sub-Pulse",
-    handle: "@sub_bass_sfx",
-    type: "audio",
-    modeTag: "T2A • ELEVENLABS",
-    category: "references",
-    starred: false,
-    url: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",
-    prompt: "Deep atmospheric cinema bass pulse with metallic riser",
-    date: "Starter Kit",
-  },
-  {
-    id: "5",
-    title: "Obsidian Architecture",
-    handle: "@monolith_ref",
-    type: "image",
-    modeTag: "STARTER • REF",
-    category: "starter",
-    starred: false,
-    url: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=800&auto=format&fit=crop",
-    prompt: "Minimalist obsidian monument in misty horizon, warm sand rim light",
-    date: "Starter Kit",
-  },
-  {
-    id: "6",
-    title: "Orbital Horizon Sweep",
-    handle: "@orbit_4k",
-    type: "video",
-    modeTag: "STARTER • I2V",
-    category: "starter",
-    starred: true,
-    url: "https://images.unsplash.com/photo-1451187580459-43490279c0fa?q=80&w=800&auto=format&fit=crop",
-    prompt: "High-altitude orbital sweep over glowing earth curvature",
-    date: "Starter Kit",
-  },
-];
+const MAX_PROTOTYPE_BYTES = 3.5 * 1024 * 1024; // 3.5 MB browser localStorage guard
 
 export default function GrumanAssetsPage() {
   const [assets, setAssets] = useState<AssetItem[]>(INITIAL_ASSETS);
   const [activeTab, setActiveTab] = useState<AssetCategory>("all");
   const [typeFilter, setTypeFilter] = useState<"all" | MediaType>("all");
+  const [sortBy, setSortBy] = useState<SortOption>("newest");
   const [searchQuery, setSearchQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAssets(loadVaultAssets());
+  }, []);
+
+  const updateAssets = (updater: (prev: AssetItem[]) => AssetItem[]): boolean => {
+    try {
+      const next = updater(assets);
+      saveVaultAssets(next);
+      setAssets(next);
+      return true;
+    } catch {
+      setUploadError(
+        "Browser local storage quota exceeded. Delete unused items before uploading larger files."
+      );
+      return false;
+    }
+  };
 
   const handleToggleStar = (id: string) => {
-    setAssets((prev) =>
+    updateAssets((prev) =>
       prev.map((item) => (item.id === id ? { ...item, starred: !item.starred } : item))
     );
   };
 
   const handleDelete = (id: string) => {
-    setAssets((prev) => prev.filter((item) => item.id !== id));
+    setUploadError(null);
+    updateAssets((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleCopyHandle = (id: string, handle: string) => {
@@ -139,8 +82,29 @@ export default function GrumanAssetsPage() {
 
   const handleUploadReference = (file: File | undefined) => {
     if (!file) return;
+    setUploadError(null);
+
+    const isImage = file.type.startsWith("image/");
     const isAudio = file.type.startsWith("audio/");
+
+    if (!isImage && !isAudio) {
+      setUploadError("Unsupported file format. Please upload a PNG, JPG, WEBP, MP3, or WAV file.");
+      return;
+    }
+
+    if (file.size > MAX_PROTOTYPE_BYTES) {
+      setUploadError(
+        `File "${file.name}" is ${(file.size / (1024 * 1024)).toFixed(
+          1
+        )} MB. Prototype local vault limit is 3.5 MB.`
+      );
+      return;
+    }
+
     const reader = new FileReader();
+    reader.onerror = () => {
+      setUploadError("Failed to read the selected file. Please try again.");
+    };
     reader.onload = () => {
       const cleanName = file.name.replace(/\.[^/.]+$/, "");
       const handleSlug = `@${cleanName.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 14)}`;
@@ -156,35 +120,41 @@ export default function GrumanAssetsPage() {
         prompt: `Uploaded ${isAudio ? "audio track" : "reference frame"}: ${file.name}`,
         date: "Just now",
       };
-      setAssets((prev) => [newAsset, ...prev]);
-      setActiveTab("references");
+      const saved = updateAssets((prev) => [newAsset, ...prev]);
+      if (saved) setActiveTab("references");
     };
     reader.readAsDataURL(file);
   };
 
-  const filteredAssets = assets.filter((item) => {
-    const matchesTab =
-      activeTab === "all"
-        ? true
-        : activeTab === "favorites"
-        ? item.starred
-        : activeTab === "references"
-        ? item.category === "references"
-        : item.category === "starter";
+  const filteredAssets = assets
+    .filter((item) => {
+      const matchesTab =
+        activeTab === "all"
+          ? true
+          : activeTab === "favorites"
+          ? item.starred
+          : activeTab === "references"
+          ? item.category === "references"
+          : item.category === "starter";
 
-    const matchesType = typeFilter === "all" ? true : item.type === typeFilter;
-    const matchesSearch =
-      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.handle.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.prompt.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesType = typeFilter === "all" ? true : item.type === typeFilter;
+      const matchesSearch =
+        item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        item.handle.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        item.prompt.toLowerCase().includes(searchQuery.toLowerCase());
 
-    return matchesTab && matchesType && matchesSearch;
-  });
+      return matchesTab && matchesType && matchesSearch;
+    })
+    .sort((a, b) => {
+      if (sortBy === "az") return a.title.localeCompare(b.title);
+      if (sortBy === "favorites") return Number(b.starred) - Number(a.starred);
+      return 0;
+    });
 
   return (
     <div className="flex min-h-screen w-full bg-[#000000] text-white selection:bg-[#1393CB] selection:text-black">
       {/* LEFT FIXED SLIM ICON SIDEBAR */}
-      <aside className="sticky top-0 z-40 flex h-screen w-[72px] shrink-0 flex-col items-center justify-between border-r border-[#DDCAAF]/10 bg-[#050507] py-4">
+      <aside className="sticky top-0 z-40 hidden h-screen w-[72px] shrink-0 flex-col items-center justify-between border-r border-[#DDCAAF]/10 bg-[#050507] py-4 sm:flex">
         <div className="flex flex-col items-center gap-6">
           <Link
             href="/"
@@ -204,7 +174,7 @@ export default function GrumanAssetsPage() {
 
           <nav className="flex flex-col items-center gap-2">
             <Link
-              href="/"
+              href="/workspace"
               className="flex w-14 flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium text-neutral-400 transition hover:bg-white/5 hover:text-[#DDCAAF]"
             >
               <Home className="h-4 w-4" />
@@ -245,20 +215,35 @@ export default function GrumanAssetsPage() {
 
           <div className="flex w-13 flex-col items-center justify-center rounded-xl border border-[#DDCAAF]/20 bg-[#0D0D10] py-2 text-[10px] font-semibold text-[#DDCAAF]">
             <User className="mb-0.5 h-3.5 w-3.5 text-[#1393CB]" />
-            Guest
+            Vault
           </div>
         </div>
       </aside>
 
+      {/* MOBILE BOTTOM NAVIGATION BAR */}
+      <nav className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-around border-t border-[#DDCAAF]/15 bg-[#050507]/95 py-2 backdrop-blur-xl sm:hidden">
+        <Link href="/workspace" className="flex flex-col items-center gap-0.5 text-[10px] text-neutral-400">
+          <Home className="h-4 w-4" />
+          <span>Home</span>
+        </Link>
+        <Link href="/studio" className="flex flex-col items-center gap-0.5 text-[10px] text-neutral-400">
+          <Sparkles className="h-4 w-4" />
+          <span>Studio</span>
+        </Link>
+        <Link href="/assets" className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-[#1393CB]">
+          <FolderOpen className="h-4 w-4" />
+          <span>Assets</span>
+        </Link>
+      </nav>
+
       {/* MAIN ASSETS WORKSPACE */}
       <div
-        className="relative flex min-w-0 flex-1 flex-col overflow-x-hidden px-6 py-8"
+        className="relative flex min-w-0 flex-1 flex-col overflow-x-hidden px-6 py-8 pb-20 sm:pb-8"
         style={{
           background:
             "radial-gradient(120% 65% at 50% -10%, rgba(19, 147, 203, 0.22) 0%, rgba(109, 44, 21, 0.18) 40%, #030305 100%)",
         }}
       >
-        {/* Fine 16px Blueprint Grid */}
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.08]"
           style={{
@@ -289,7 +274,7 @@ export default function GrumanAssetsPage() {
 
           <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-[#1393CB] px-5 py-2.5 text-xs font-bold text-black shadow-[0_0_25px_rgba(19,147,203,0.35)] transition hover:bg-[#1aa7e5]">
             <Upload className="h-4 w-4" />
-            Upload @Reference
+            Upload @Reference (Max 3.5MB)
             <input
               type="file"
               accept="image/*,audio/*"
@@ -299,9 +284,25 @@ export default function GrumanAssetsPage() {
           </label>
         </header>
 
-        {/* Tabs + Media Type Filter + Search Toolbar */}
+        {/* Validation / Storage Error Banner */}
+        {uploadError && (
+          <div className="relative z-10 mt-4 flex items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/15 px-4 py-3 text-xs text-red-300">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+              <span>{uploadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUploadError(null)}
+              className="text-red-300 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Tabs + Media Type Filter + Sort + Search Toolbar */}
         <div className="relative z-10 mt-6 flex flex-wrap items-center justify-between gap-4">
-          {/* Primary Category Tabs */}
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#DDCAAF]/15 bg-[#0A0A0E] p-1">
             {[
               { id: "all", label: "All Creations" },
@@ -324,7 +325,6 @@ export default function GrumanAssetsPage() {
             ))}
           </div>
 
-          {/* Right Filters: Media Type + Search */}
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1 rounded-xl border border-[#DDCAAF]/12 bg-[#0A0A0E] p-1">
               {[
@@ -341,7 +341,7 @@ export default function GrumanAssetsPage() {
                     onClick={() => setTypeFilter(f.id as "all" | MediaType)}
                     className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
                       typeFilter === f.id
-                        ? "bg-[#DDCAAF] text-black font-bold"
+                        ? "bg-[#DDCAAF] font-bold text-black"
                         : "text-neutral-400 hover:text-white"
                     }`}
                   >
@@ -351,6 +351,17 @@ export default function GrumanAssetsPage() {
                 );
               })}
             </div>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              aria-label="Sort assets"
+              className="rounded-xl border border-[#DDCAAF]/15 bg-[#0A0A0E] px-3 py-2 text-xs text-neutral-300 focus:border-[#1393CB] focus:outline-none"
+            >
+              <option value="newest">Sort: Newest</option>
+              <option value="az">Sort: A – Z</option>
+              <option value="favorites">Sort: Favorites</option>
+            </select>
 
             <div className="relative">
               <input
@@ -372,13 +383,12 @@ export default function GrumanAssetsPage() {
               key={item.id}
               className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#DDCAAF]/15 bg-[#0A0A0E] transition-all hover:border-[#1393CB]/60"
             >
-              {/* Media Thumbnail Stage */}
               <div className="relative aspect-[16/10] w-full overflow-hidden bg-black">
                 {item.type === "audio" ? (
                   <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#061822] via-[#0B0C10] to-[#261109] p-4">
                     <AudioLines className="h-9 w-9 text-[#1393CB]" />
                     <span className="font-mono mt-2 text-[10px] text-[#DDCAAF]">
-                      WAV / MP3 SPATIAL TRACK
+                      AUDIO REFERENCE TRACK
                     </span>
                   </div>
                 ) : (
@@ -391,7 +401,6 @@ export default function GrumanAssetsPage() {
 
                 <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A0E] via-transparent to-black/40" />
 
-                {/* Top Badges */}
                 <div className="absolute top-2.5 right-2.5 left-2.5 flex items-center justify-between">
                   <span className="font-mono rounded-md border border-[#DDCAAF]/20 bg-black/75 px-2 py-0.5 text-[9px] font-bold text-[#DDCAAF] backdrop-blur-md">
                     {item.modeTag}
@@ -418,7 +427,6 @@ export default function GrumanAssetsPage() {
                 )}
               </div>
 
-              {/* Card Body & Quick Actions */}
               <div className="flex flex-1 flex-col justify-between p-4">
                 <div>
                   <div className="flex items-center justify-between gap-2">
@@ -447,7 +455,6 @@ export default function GrumanAssetsPage() {
                   </p>
                 </div>
 
-                {/* Bottom Action Footer */}
                 <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#DDCAAF]/10 pt-3">
                   <button
                     type="button"
@@ -460,11 +467,11 @@ export default function GrumanAssetsPage() {
 
                   <Link
                     href={`/studio?mode=${
-                      item.type === "image" ? "i2v" : item.type === "audio" ? "a2v" : "t2v"
-                    }&prompt=${encodeURIComponent(item.prompt)}`}
-                    className="flex items-center gap-1.5 rounded-lg bg-[#DDCAAF] px-3 py-1.5 text-[11px] font-bold text-black transition hover:bg-white"
+                      item.type === "image" ? "i2v" : item.type === "audio" ? "t2a" : "t2v"
+                    }&prompt=${encodeURIComponent(`${item.handle} ${item.prompt}`)}`}
+                    className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#FF36A6] to-[#1393CB] px-3 py-1.5 text-[11px] font-bold text-black transition hover:opacity-90"
                   >
-                    {item.type === "image" ? "Animate in Studio" : "Open in Studio"}
+                    Use {item.handle}
                     <ArrowRight className="h-3 w-3" />
                   </Link>
                 </div>
@@ -473,7 +480,6 @@ export default function GrumanAssetsPage() {
           ))}
         </div>
 
-        {/* Empty State */}
         {filteredAssets.length === 0 && (
           <div className="relative z-10 mt-12 flex flex-col items-center justify-center rounded-2xl border border-[#DDCAAF]/15 bg-[#0A0A0E]/80 py-16 text-center">
             <FolderOpen className="h-10 w-10 text-[#1393CB]" />

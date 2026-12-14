@@ -1,11 +1,14 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import CreditModal from "@/components/CreditModal";
 import PromptReferenceDropdown from "@/components/PromptReferenceDropdown";
+import RadialVortexLoader from "@/components/RadialVortexLoader";
+import ProAudioWaveform from "@/components/ProAudioWaveform";
+import { loadVaultAssets, saveVaultAssets, AssetItem } from "@/lib/assetsStore";
 import AccountPopover from "@/components/AccountPopover";
 import {
   Home,
@@ -23,21 +26,27 @@ import {
   Upload,
   Camera,
   Loader2,
-  CheckCircle2,
   ArrowRight,
-  SlidersHorizontal,
   X,
   Code2,
-  User,
+  Lock,
+  Unlock,
+  RefreshCw,
+  BookmarkPlus,
+  Check,
+  Maximize2,
+  FastForward,
+  Layers,
+  Clock,
 } from "lucide-react";
 
 const MODES = [
-  { id: "t2v", label: "Text-to-Video", icon: Video, engine: "GRUMAN 4.0", needsImage: false, needsAudio: false },
-  { id: "i2v", label: "Image-to-Video", icon: Film, engine: "Kling 1.6 Pro", needsImage: true, needsAudio: false },
-  { id: "t2i", label: "Text-to-Image", icon: ImageIcon, engine: "Flux.1 Pro", needsImage: false, needsAudio: false },
-  { id: "t2a", label: "Text-to-Audio", icon: AudioLines, engine: "ElevenLabs SFX", needsImage: false, needsAudio: false },
-  { id: "a2i", label: "Audio-to-Image", icon: Mic, engine: "Beat-Sync v2", needsImage: false, needsAudio: true },
-  { id: "a2v", label: "Audio-to-Video", icon: Type, engine: "Sync Labs HD", needsImage: true, needsAudio: true },
+  { id: "t2v", label: "Text-to-Video", icon: Video, engine: "GRUMAN Cinema 4.0", needsImage: false, needsAudio: false },
+  { id: "i2v", label: "Image-to-Video", icon: Film, engine: "GRUMAN Motion Pro", needsImage: true, needsAudio: false },
+  { id: "t2i", label: "Text-to-Image", icon: ImageIcon, engine: "GRUMAN Vision Flux", needsImage: false, needsAudio: false },
+  { id: "t2a", label: "Text-to-Audio", icon: AudioLines, engine: "GRUMAN Sonic v2", needsImage: false, needsAudio: false },
+  { id: "a2i", label: "Audio-to-Image", icon: Mic, engine: "GRUMAN Beat-Sync", needsImage: false, needsAudio: true },
+  { id: "a2v", label: "Audio-to-Video", icon: Type, engine: "GRUMAN Lip-Sync HD", needsImage: true, needsAudio: true },
 ];
 
 const CAMERA_PREVIEW_IMG =
@@ -55,6 +64,20 @@ const CAMERA_MOTIONS = [
   { id: "Handheld", label: "Handheld", sub: "Organic", desc: "Raw documentary camera shake", anim: "scale-115 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" },
   { id: "Dolly Zoom", label: "Dolly Zoom", sub: "Vertigo", desc: "Intense background warp zoom", anim: "scale-105 group-hover:scale-150" },
 ];
+
+const VOICE_PERSONAS = [
+  { id: "trailer", label: "Deep Trailer Narrator", tag: "VOICE • BASS" },
+  { id: "commercial", label: "Warm Commercial", tag: "VOICE • STUDIO" },
+  { id: "documentary", label: "Documentary Storyteller", tag: "VOICE • WARM" },
+  { id: "promo_reels", label: "Energetic Promo / Reels", tag: "VOICE • PUNCHY" },
+  { id: "foley_sfx", label: "Foley & Environmental SFX", tag: "SFX • 3D FOLEY" },
+  { id: "ambient_score", label: "Cinematic Ambient Score", tag: "MUSIC • ORCHESTRAL" },
+  { id: "cyber_sfx", label: "Neural Sub-Pulse FX", tag: "SFX • SPATIAL" },
+];
+
+const AUDIO_FORMATS = ["MP3 320k", "WAV 48k", "Spatial"];
+const EMOTION_STYLES = ["Neutral", "Dramatic", "Whisper", "Energetic", "Calm"];
+
 const ASPECT_RATIOS = ["16:9", "9:16", "1:1", "21:9"];
 const RESOLUTIONS = ["720p", "1080p", "4K"];
 
@@ -66,35 +89,58 @@ interface GenerationItem {
   type: "image" | "video" | "audio";
   url: string;
   specs: string;
+  seed: number;
+  duration?: string;
 }
 
 function StudioContent() {
   const router = useRouter();
-  const { user, consumeFreeSample, deductCredits, signOut } = useAuth();
+  const { user, consumeFreeSample, deductCredits } = useAuth();
   const [showCreditsModal, setShowCreditsModal] = useState(false);
   const [modalReason, setModalReason] = useState<string | undefined>();
   const searchParams = useSearchParams();
+
   const [activeMode, setActiveMode] = useState(MODES[0]);
   const [prompt, setPrompt] = useState("");
+  const [negativePrompt, setNegativePrompt] = useState("blurry, distorted anatomy, watermark, low bitrate");
+  const [showAdvancedDrawer, setShowAdvancedDrawer] = useState(false);
+
   const [aspectRatio, setAspectRatio] = useState("16:9");
   const [resolution, setResolution] = useState("1080p");
+  const [audioFormat, setAudioFormat] = useState("WAV 48k");
+  const [emotionStyle, setEmotionStyle] = useState("Neutral");
   const [cameraMotion, setCameraMotion] = useState("Dolly Zoom");
+  const [voicePersona, setVoicePersona] = useState(VOICE_PERSONAS[0]);
   const [durationSec, setDurationSec] = useState(5);
   const [outputCount, setOutputCount] = useState(1);
 
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [seed, setSeed] = useState<number>(482910);
+  const [seedLocked, setSeedLocked] = useState<boolean>(false);
 
-  // Uploaded reference media states
-  const [imageFileName, setImageFileName] = useState<string | null>(null);
-  const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
+  const [startFrameName, setStartFrameName] = useState<string | null>(null);
+  const [startFrameUrl, setStartFrameUrl] = useState<string | null>(null);
+  const [endFrameName, setEndFrameName] = useState<string | null>(null);
+  const [endFrameUrl, setEndFrameUrl] = useState<string | null>(null);
   const [audioFileName, setAudioFileName] = useState<string | null>(null);
   const [audioDataUrl, setAudioDataUrl] = useState<string | null>(null);
+
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [renderProgress, setRenderProgress] = useState(0);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isEnhancing, setIsEnhancing] = useState(false);
+
+  // Real DOM media playback state
+  const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
+  const [isPlayingMedia, setIsPlayingMedia] = useState(false);
+  const [mediaCurrentTime, setMediaCurrentTime] = useState(0);
+  const [mediaRealDuration, setMediaRealDuration] = useState(0);
+
+  const [savedToVaultToast, setSavedToVaultToast] = useState<string | null>(null);
+  const [actionToast, setActionToast] = useState<string | null>(null);
 
   const [currentResult, setCurrentResult] = useState<GenerationItem | null>(null);
   const [history, setHistory] = useState<GenerationItem[]>([]);
 
-  // Sync URL query params passed from Home command box
   useEffect(() => {
     const urlMode = searchParams.get("mode");
     const urlPrompt = searchParams.get("prompt");
@@ -102,6 +148,7 @@ function StudioContent() {
     const urlRes = searchParams.get("res");
     const urlDuration = searchParams.get("duration");
     const urlCount = searchParams.get("count");
+    const urlCamera = searchParams.get("camera");
 
     if (urlMode) {
       const found = MODES.find((m) => m.id === urlMode);
@@ -112,16 +159,56 @@ function StudioContent() {
     if (urlRes && RESOLUTIONS.includes(urlRes)) setResolution(urlRes);
     if (urlDuration) setDurationSec(Number(urlDuration) || 5);
     if (urlCount) setOutputCount(Number(urlCount) || 1);
+    if (urlCamera && CAMERA_MOTIONS.some((c) => c.id === urlCamera)) {
+      setCameraMotion(urlCamera);
+    }
   }, [searchParams]);
 
-  const handleFileRead = (file: File | undefined, type: "image" | "audio") => {
+  // Reset media playback metrics whenever result changes
+  useEffect(() => {
+    setMediaCurrentTime(0);
+    setMediaRealDuration(durationSec);
+    setIsPlayingMedia(currentResult?.type === "video");
+  }, [currentResult, durationSec]);
+
+  const handleToggleMediaPlay = () => {
+    const el = mediaRef.current;
+    if (!el) return;
+    if (el.paused) {
+      el.play().then(() => setIsPlayingMedia(true)).catch(() => {});
+    } else {
+      el.pause();
+      setIsPlayingMedia(false);
+    }
+  };
+
+  const handleSeekMedia = (percent: number) => {
+    const el = mediaRef.current;
+    if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return;
+    const nextTime = (percent / 100) * el.duration;
+    el.currentTime = nextTime;
+    setMediaCurrentTime(nextTime);
+  };
+
+  const handleFileRead = (
+    file: File | undefined,
+    target: "startFrame" | "endFrame" | "audio"
+  ) => {
     if (!file) return;
+    if (file.size > 3.5 * 1024 * 1024) {
+      setErrorMsg("Prototype upload limit is 3.5 MB per file.");
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const result = reader.result as string;
-      if (type === "image") {
-        setImageFileName(file.name);
-        setImageDataUrl(result);
+      setErrorMsg(null);
+      if (target === "startFrame") {
+        setStartFrameName(file.name);
+        setStartFrameUrl(result);
+      } else if (target === "endFrame") {
+        setEndFrameName(file.name);
+        setEndFrameUrl(result);
       } else {
         setAudioFileName(file.name);
         setAudioDataUrl(result);
@@ -130,20 +217,84 @@ function StudioContent() {
     reader.readAsDataURL(file);
   };
 
+  const handleEnhancePrompt = () => {
+    setIsEnhancing(true);
+    setTimeout(() => {
+      if (activeMode.id === "t2a") {
+        const base = prompt.trim() || "Deep cinematic bass impact with atmospheric wind texture";
+        setPrompt(
+          `${base}, mastered at 48kHz 24-bit studio clarity, ${emotionStyle.toLowerCase()} delivery, rich spatial stereo depth`
+        );
+      } else {
+        const base = prompt.trim() || "A futuristic lone traveler in a desert monolith landscape";
+        const enhancements = [
+          "shot on 35mm anamorphic lens",
+          "volumetric rim lighting, atmospheric haze",
+          "hyper-detailed textures, photorealistic cinema color grade, 24fps",
+        ];
+        const alreadyEnhanced = base.toLowerCase().includes("anamorphic");
+        setPrompt(
+          alreadyEnhanced
+            ? `${base}, ultra-sharp IMAX framing, subtle lens flare, masterwork composition`
+            : `${base}, ${enhancements.join(", ")}`
+        );
+      }
+      setIsEnhancing(false);
+    }, 300);
+  };
+
   const handleAnimateImage = (imgUrl: string) => {
     const i2vMode = MODES.find((m) => m.id === "i2v")!;
     setActiveMode(i2vMode);
-    setImageDataUrl(imgUrl);
-    setImageFileName("Studio_KeyFrame.png");
-    setPrompt("Smooth cinematic dolly push-in, subtle atmospheric light motion");
+    setStartFrameUrl(imgUrl);
+    setStartFrameName("Studio_KeyFrame_01.png");
+    setPrompt("Smooth cinematic dolly push-in, subtle atmospheric light motion, 24fps");
+  };
+
+  const handleSaveOutputToVault = (item: GenerationItem) => {
+    try {
+      const existing = loadVaultAssets();
+      const cleanSlug =
+        item.prompt
+          .replace(/@[a-zA-Z0-9_]+/g, "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_|_$/g, "")
+          .slice(0, 14) || "gruman_shot";
+      const handle = `@${cleanSlug}_${Math.floor(10 + Math.random() * 89)}`;
+
+      const newVaultAsset: AssetItem = {
+        id: Date.now().toString(),
+        title: item.prompt.slice(0, 32) || `${item.mode} Render`,
+        handle,
+        type: item.type,
+        modeTag: `${item.modeId.toUpperCase()} • ${item.type === "audio" ? audioFormat : resolution}`,
+        category: "creations",
+        starred: true,
+        url: item.url,
+        prompt: item.prompt,
+        date: "Just now",
+      };
+
+      saveVaultAssets([newVaultAsset, ...existing]);
+      setSavedToVaultToast(handle);
+      setTimeout(() => setSavedToVaultToast(null), 2800);
+    } catch {
+      setErrorMsg("Local browser storage quota reached. Delete older uploads in Assets Vault.");
+    }
+  };
+
+  const triggerStageAction = (label: string) => {
+    setActionToast(label);
+    setTimeout(() => setActionToast(null), 2600);
   };
 
   const handleGenerate = async () => {
     if (isGenerating) return;
 
-    // 1. Mandatory Sign-In Gate
     if (!user) {
-      router.push("/auth");
+      router.push("/auth?redirect=/studio");
       return;
     }
 
@@ -158,15 +309,24 @@ function StudioContent() {
 
     if (!isFreeSampleEligible && (user.credits || 0) < creditCost) {
       setModalReason(
-        `${activeMode.label} requires ${creditCost} Credits (Your balance: ${
+        `${activeMode.label} requires ${creditCost} Credits (Prototype local balance: ${
           user.credits || 0
         } Cr).`
       );
       setShowCreditsModal(true);
       return;
     }
+
+    const activeSeed = seedLocked ? seed : Math.floor(100000 + Math.random() * 899999);
+    if (!seedLocked) setSeed(activeSeed);
+
     setIsGenerating(true);
+    setRenderProgress(18);
     setErrorMsg(null);
+
+    const progressTimer = setInterval(() => {
+      setRenderProgress((prev) => (prev < 92 ? prev + 8 : prev));
+    }, 350);
 
     try {
       const res = await fetch("/api/generate", {
@@ -175,11 +335,16 @@ function StudioContent() {
         body: JSON.stringify({
           mode: activeMode.id,
           prompt: prompt || `${activeMode.label} cinematic creation`,
-          aspectRatio,
-          resolution,
+          negativePrompt,
+          seed: activeSeed,
+          aspectRatio: activeMode.id === "t2a" ? undefined : aspectRatio,
+          resolution: activeMode.id === "t2a" ? audioFormat : resolution,
+          voicePersona: activeMode.id === "t2a" ? voicePersona.id : undefined,
+          emotionStyle: activeMode.id === "t2a" ? emotionStyle : undefined,
           cameraMotion,
           duration: durationSec.toString(),
-          imageDataUrl,
+          imageDataUrl: activeMode.id === "t2a" ? null : startFrameUrl,
+          endImageDataUrl: activeMode.id === "t2a" ? null : endFrameUrl,
           audioDataUrl,
         }),
       });
@@ -188,20 +353,33 @@ function StudioContent() {
 
       if (!res.ok) {
         setErrorMsg(data.error || "Generation failed");
+        clearInterval(progressTimer);
         setIsGenerating(false);
         return;
       }
 
       if (data.outputUrl) {
+        setRenderProgress(100);
         const isImg = activeMode.id === "t2i" || activeMode.id === "a2i";
+        const isPureAudio = activeMode.id === "t2a";
         const newItem: GenerationItem = {
           id: Date.now().toString(),
           modeId: activeMode.id,
           mode: activeMode.label,
           prompt: prompt || `${activeMode.label} preset`,
-          type: data.type || (activeMode.id.includes("v") ? "video" : activeMode.id === "t2a" ? "audio" : "image"),
+          type:
+            data.type ||
+            (activeMode.id.includes("v")
+              ? "video"
+              : activeMode.id === "t2a"
+              ? "audio"
+              : "image"),
           url: data.outputUrl,
-          specs: `${resolution}${!isImg ? ` • ${durationSec}s` : ""} • ${aspectRatio}`,
+          specs: isPureAudio
+            ? `${audioFormat} • ${durationSec}s • ${emotionStyle}`
+            : `${resolution}${!isImg ? ` • ${durationSec}s` : ""} • ${aspectRatio}`,
+          seed: activeSeed,
+          duration: !isImg ? `${durationSec}s` : undefined,
         };
 
         setCurrentResult(newItem);
@@ -213,18 +391,25 @@ function StudioContent() {
         }
       }
     } catch {
-      setErrorMsg("Network error while connecting to GRUMAN Engine.");
+      setErrorMsg("Network error while connecting to local /api/generate endpoint.");
     } finally {
+      clearInterval(progressTimer);
       setIsGenerating(false);
     }
   };
 
   const isImageOnly = activeMode.id === "t2i" || activeMode.id === "a2i";
+  const isPureAudio = activeMode.id === "t2a";
+  const showVisualFrameControls = !isImageOnly && !isPureAudio;
+  const progressPercent =
+    mediaRealDuration > 0
+      ? Math.min(100, (mediaCurrentTime / mediaRealDuration) * 100)
+      : 0;
 
   return (
     <div className="flex min-h-screen w-full bg-[#000000] text-white selection:bg-[#1393CB] selection:text-black">
-      {/* LEFT FIXED SLIM ICON SIDEBAR (Matches Home Page) */}
-      <aside className="sticky top-0 z-40 flex h-screen w-[72px] shrink-0 flex-col items-center justify-between border-r border-[#DDCAAF]/10 bg-[#050507] py-4">
+      {/* 1. LEFT FIXED SLIM ICON SIDEBAR */}
+      <aside className="sticky top-0 z-40 hidden h-screen w-[72px] shrink-0 flex-col items-center justify-between border-r border-[#DDCAAF]/10 bg-[#050507] py-4 sm:flex">
         <div className="flex flex-col items-center gap-6">
           <Link
             href="/"
@@ -244,7 +429,7 @@ function StudioContent() {
 
           <nav className="flex flex-col items-center gap-2">
             <Link
-              href="/"
+              href="/workspace"
               className="flex w-14 flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium text-neutral-400 transition hover:bg-white/5 hover:text-[#DDCAAF]"
             >
               <Home className="h-4 w-4" />
@@ -253,7 +438,7 @@ function StudioContent() {
 
             <div className="flex w-14 flex-col items-center gap-1 rounded-xl bg-[#1393CB]/15 py-2 text-[10px] font-medium text-[#1393CB]">
               <Sparkles className="h-4 w-4" />
-              <span>Generate</span>
+              <span>Studio</span>
             </div>
 
             <button
@@ -265,16 +450,13 @@ function StudioContent() {
               <span>Canvas</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (history.length > 0) setCurrentResult(history[0]);
-              }}
+            <Link
+              href="/assets"
               className="flex w-14 flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium text-neutral-400 transition hover:bg-white/5 hover:text-[#DDCAAF]"
             >
               <FolderOpen className="h-4 w-4" />
               <span>Assets</span>
-            </button>
+            </Link>
           </nav>
         </div>
 
@@ -296,7 +478,7 @@ function StudioContent() {
               setShowCreditsModal(true);
             }}
             className="w-13 rounded-xl border border-[#6D2C15] bg-[#6D2C15]/25 py-1.5 text-center transition hover:border-[#1393CB]"
-            title="Top Up Credits"
+            title="Top Up Credits (Prototype Local Balance)"
           >
             <p className="text-[9px] text-[#DDCAAF]/80">
               {user && user.credits > 0 ? "Credits" : "Sample"}
@@ -312,24 +494,39 @@ function StudioContent() {
         </div>
       </aside>
 
-      {/* STUDIO WORKSPACE SPLIT */}
-      <div className="flex min-w-0 flex-1 flex-col lg:flex-row">
-        {/* LEFT PARAMETER CONTROL PANEL */}
-        <aside className="w-full shrink-0 border-b border-[#DDCAAF]/12 bg-[#08080B] p-5 lg:h-screen lg:w-[390px] lg:overflow-y-auto lg:border-r lg:border-b-0">
-          {/* Header */}
-          <div className="mb-5 flex items-center justify-between border-b border-[#DDCAAF]/10 pb-3.5">
+      {/* MOBILE BOTTOM NAVIGATION BAR */}
+      <nav className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-around border-t border-[#DDCAAF]/15 bg-[#050507]/95 py-2 backdrop-blur-xl sm:hidden">
+        <Link href="/workspace" className="flex flex-col items-center gap-0.5 text-[10px] text-neutral-400">
+          <Home className="h-4 w-4" />
+          <span>Home</span>
+        </Link>
+        <Link href="/studio" className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-[#1393CB]">
+          <Sparkles className="h-4 w-4" />
+          <span>Studio</span>
+        </Link>
+        <Link href="/assets" className="flex flex-col items-center gap-0.5 text-[10px] text-neutral-400">
+          <FolderOpen className="h-4 w-4" />
+          <span>Assets</span>
+        </Link>
+      </nav>
+
+      {/* MAIN STUDIO WORKSPACE */}
+      <div className="flex min-w-0 flex-1 flex-col pb-14 sm:pb-0 xl:flex-row">
+        {/* 2. LEFT DIRECTOR CONTROL PANEL */}
+        <aside className="w-full shrink-0 border-b border-[#DDCAAF]/12 bg-[#08080B] p-5 xl:h-screen xl:w-[375px] xl:overflow-y-auto xl:border-r xl:border-b-0">
+          <div className="mb-4 flex items-center justify-between border-b border-[#DDCAAF]/10 pb-3.5">
             <div>
-              <h1 className="text-xl font-bold tracking-wider text-white uppercase">
+              <h1 className="text-lg font-bold tracking-wider text-white uppercase">
                 GRUMAN <span className="text-[#1393CB]">STUDIO</span>
               </h1>
-              <p className="text-[11px] text-neutral-400">Multimodal Generation Console</p>
+              <p className="text-[11px] text-neutral-400">Multimodal Creation Suite</p>
             </div>
-            <span className="font-mono rounded-md border border-[#6D2C15] bg-[#6D2C15]/30 px-2.5 py-1 text-[10px] font-bold text-[#DDCAAF]">
+            <span className="font-mono rounded-md border border-[#1393CB]/40 bg-[#1393CB]/10 px-2.5 py-1 text-[10px] font-bold text-[#1393CB]">
               {activeMode.engine}
             </span>
           </div>
 
-          {/* 1. Modality Switcher Grid */}
+          {/* Modality Grid */}
           <div>
             <label className="mb-2 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
               Generation Modality
@@ -360,47 +557,86 @@ function StudioContent() {
             </div>
           </div>
 
-          {/* 2. Reference Media Uploaders */}
-          {activeMode.needsImage && (
+          {/* Keyframe Locking: Only for Video & Audio-to-Video modes */}
+          {showVisualFrameControls && (
             <div className="mt-4">
-              <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
-                Reference Frame
-              </label>
-              <div className="relative flex items-center justify-between rounded-xl border border-dashed border-[#DDCAAF]/25 bg-[#0D0D11] px-3.5 py-2.5 transition hover:border-[#1393CB]">
-                <label className="flex flex-1 cursor-pointer items-center gap-3 overflow-hidden">
-                  {imageDataUrl ? (
-                    <img src={imageDataUrl} alt="Ref" className="h-9 w-9 rounded-lg object-cover" />
-                  ) : (
-                    <Upload className="h-4 w-4 shrink-0 text-[#1393CB]" />
-                  )}
-                  <span className="truncate text-xs text-neutral-300">
-                    {imageFileName || "Upload PNG / JPG frame"}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => handleFileRead(e.target.files?.[0], "image")}
-                  />
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
+                  Keyframe Locking
                 </label>
-                {imageFileName ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setImageFileName(null);
-                      setImageDataUrl(null);
-                    }}
-                    className="ml-2 text-neutral-400 hover:text-white"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                ) : (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-neutral-600" />
-                )}
+                <span className="font-mono text-[9px] text-neutral-500">START → END</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="relative flex h-20 flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed border-[#DDCAAF]/25 bg-[#0D0D11] transition hover:border-[#1393CB]">
+                  {startFrameUrl ? (
+                    <>
+                      <img src={startFrameUrl} alt="Start" className="h-full w-full object-cover opacity-80" />
+                      <span className="absolute bottom-1 left-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[9px] text-[#1393CB]">
+                        START
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStartFrameUrl(null);
+                          setStartFrameName(null);
+                        }}
+                        className="absolute top-1 right-1 rounded-full bg-black/80 p-1 text-white hover:text-red-400"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </>
+                  ) : (
+                    <label className="flex h-full w-full cursor-pointer flex-col items-center justify-center p-2 text-center">
+                      <Upload className="h-4 w-4 text-[#1393CB]" />
+                      <span className="mt-1 text-[10px] font-medium text-neutral-300">Start Frame</span>
+                      <span className="text-[9px] text-neutral-500">{startFrameName || "Optional"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handleFileRead(e.target.files?.[0], "startFrame")}
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <div className="relative flex h-20 flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed border-[#DDCAAF]/25 bg-[#0D0D11] transition hover:border-[#89F336]">
+                  {endFrameUrl ? (
+                    <>
+                      <img src={endFrameUrl} alt="End" className="h-full w-full object-cover opacity-80" />
+                      <span className="absolute bottom-1 left-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[9px] text-[#89F336]">
+                        END
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEndFrameUrl(null);
+                          setEndFrameName(null);
+                        }}
+                        className="absolute top-1 right-1 rounded-full bg-black/80 p-1 text-white hover:text-red-400"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </>
+                  ) : (
+                    <label className="flex h-full w-full cursor-pointer flex-col items-center justify-center p-2 text-center">
+                      <Upload className="h-4 w-4 text-[#89F336]" />
+                      <span className="mt-1 text-[10px] font-medium text-neutral-300">End Frame</span>
+                      <span className="text-[9px] text-neutral-500">{endFrameName || "Optional"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handleFileRead(e.target.files?.[0], "endFrame")}
+                      />
+                    </label>
+                  )}
+                </div>
               </div>
             </div>
           )}
 
+          {/* Reference Audio Uploader (for A2I / A2V) */}
           {activeMode.needsAudio && (
             <div className="mt-4">
               <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
@@ -435,71 +671,110 @@ function StudioContent() {
             </div>
           )}
 
-          {/* 3. Creative Prompt Box */}
-          <div className="mt-4">
-            <div className="mb-1.5 flex items-center justify-between">
-              <label className="text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
-                Prompt
-              </label>
-              <span className="flex items-center gap-1 text-[10px] text-[#1393CB]">
-                <Sparkles className="h-3 w-3" /> Director Mode
-              </span>
-            </div>
-            <div className="relative flex-1">
-  {(() => {
-    const match = prompt.match(/(?:^|\s)(@[a-zA-Z0-9_]*)$/);
-    if (!match) return null;
-    return (
-      <PromptReferenceDropdown
-        query={match[1]}
-        onSelect={(tag) => {
-          setPrompt((prev) =>
-            prev.replace(/(?:^|\s)(@[a-zA-Z0-9_]*)$/, (m) =>
-              m.startsWith(" ") ? ` ${tag} ` : `${tag} `
-            )
-          );
-        }}
-      />
-    );
-  })()}
+          {/* Text-to-Audio Dedicated Controls: 7 Voice & SFX Personas + Emotion Style */}
+          {isPureAudio && (
+            <div className="mt-4 space-y-4">
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
+                    Voice, SFX & Score Persona
+                  </label>
+                  <span className="font-mono text-[9px] text-neutral-500">7 PRESETS</span>
+                </div>
+                <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+                  {VOICE_PERSONAS.map((vp) => (
+                    <button
+                      key={vp.id}
+                      type="button"
+                      onClick={() => setVoicePersona(vp)}
+                      className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                        voicePersona.id === vp.id
+                          ? "border-[#1393CB] bg-[#1393CB]/15 text-white"
+                          : "border-[#DDCAAF]/10 bg-[#0D0D11] text-neutral-400 hover:text-white"
+                      }`}
+                    >
+                      <span className="font-medium">{vp.label}</span>
+                      <span className="font-mono text-[9px] text-[#1393CB]">{vp.tag}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-  <textarea
-    value={prompt}
-    onChange={(e) => setPrompt(e.target.value)}
-    placeholder={`Describe your ${activeMode.label.toLowerCase()} scene, or type @ to reference assets...`}
-    rows={2}
-    className="w-full resize-none bg-transparent text-xs text-white placeholder-neutral-500 focus:outline-none sm:text-sm"
-  />
-</div>
-          </div>
-
-          {/* 4. Resolution & Output Count */}
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
-                Resolution
-              </label>
-              <div className="flex gap-1">
-                {RESOLUTIONS.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setResolution(r)}
-                    className={`font-mono flex-1 rounded-lg border py-1.5 text-[11px] font-bold transition ${
-                      resolution === r
-                        ? "border-[#1393CB] bg-[#1393CB] text-black"
-                        : "border-[#DDCAAF]/10 bg-[#0D0D11] text-neutral-400 hover:text-white"
-                    }`}
-                  >
-                    {r}
-                  </button>
-                ))}
+              <div>
+                <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
+                  Emotion & Delivery Tone
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {EMOTION_STYLES.map((style) => (
+                    <button
+                      key={style}
+                      type="button"
+                      onClick={() => setEmotionStyle(style)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        emotionStyle === style
+                          ? "border-[#1393CB] bg-[#1393CB]/20 text-white"
+                          : "border-[#DDCAAF]/10 bg-[#0D0D11] text-neutral-400 hover:text-white"
+                      }`}
+                    >
+                      {style}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
+          )}
+
+          {/* Resolution (or Audio Format for T2A) & Batch Count */}
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            {isPureAudio ? (
+              <div>
+                <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
+                  Audio Master
+                </label>
+                <div className="flex gap-1">
+                  {AUDIO_FORMATS.map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => setAudioFormat(fmt)}
+                      className={`font-mono flex-1 rounded-lg border py-1.5 text-[10px] font-bold transition ${
+                        audioFormat === fmt
+                          ? "border-[#1393CB] bg-[#1393CB] text-black"
+                          : "border-[#DDCAAF]/10 bg-[#0D0D11] text-neutral-400 hover:text-white"
+                      }`}
+                    >
+                      {fmt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
+                  Resolution
+                </label>
+                <div className="flex gap-1">
+                  {RESOLUTIONS.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setResolution(r)}
+                      className={`font-mono flex-1 rounded-lg border py-1.5 text-[11px] font-bold transition ${
+                        resolution === r
+                          ? "border-[#1393CB] bg-[#1393CB] text-black"
+                          : "border-[#DDCAAF]/10 bg-[#0D0D11] text-neutral-400 hover:text-white"
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
-                Outputs
+                Batch Count
               </label>
               <div className="flex gap-1">
                 {[1, 2, 3, 4].map((num) => (
@@ -520,30 +795,32 @@ function StudioContent() {
             </div>
           </div>
 
-          {/* 5. Aspect Ratio */}
-          <div className="mt-4">
-            <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
-              Aspect Ratio
-            </label>
-            <div className="grid grid-cols-4 gap-1.5">
-              {ASPECT_RATIOS.map((ratio) => (
-                <button
-                  key={ratio}
-                  type="button"
-                  onClick={() => setAspectRatio(ratio)}
-                  className={`font-mono rounded-lg border py-1.5 text-[11px] font-semibold transition ${
-                    aspectRatio === ratio
-                      ? "border-[#1393CB] bg-[#1393CB]/20 text-white"
-                      : "border-[#DDCAAF]/10 bg-[#0D0D11] text-neutral-400 hover:text-white"
-                  }`}
-                >
-                  {ratio}
-                </button>
-              ))}
+          {/* Aspect Ratio: Hidden for Text-to-Audio */}
+          {!isPureAudio && (
+            <div className="mt-4">
+              <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
+                Aspect Ratio
+              </label>
+              <div className="grid grid-cols-4 gap-1.5">
+                {ASPECT_RATIOS.map((ratio) => (
+                  <button
+                    key={ratio}
+                    type="button"
+                    onClick={() => setAspectRatio(ratio)}
+                    className={`font-mono rounded-lg border py-1.5 text-[11px] font-semibold transition ${
+                      aspectRatio === ratio
+                        ? "border-[#1393CB] bg-[#1393CB]/20 text-white"
+                        : "border-[#DDCAAF]/10 bg-[#0D0D11] text-neutral-400 hover:text-white"
+                    }`}
+                  >
+                    {ratio}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* 6. Duration Slider & Camera Control (For Video / Audio) */}
+          {/* Duration Slider */}
           {!isImageOnly && (
             <div className="mt-4">
               <div className="mb-1 flex items-center justify-between">
@@ -563,20 +840,19 @@ function StudioContent() {
             </div>
           )}
 
+          {/* Camera Motion Rig Cards */}
           {activeMode.id.includes("v") && (
-            <div className="mt-5">
-              {/* Header + Live Sleek Description Pill */}
-              <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="mt-4">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <label className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
-                  <Camera className="h-3.5 w-3.5 text-[#FF36A6]" />
+                  <Camera className="h-3.5 w-3.5 text-[#89F336]" />
                   Camera Motion
                 </label>
-                <span className="truncate rounded-full border border-[#FF36A6]/30 bg-[#FF36A6]/10 px-2.5 py-0.5 text-[10px] font-medium text-[#DDCAAF]">
-                  {CAMERA_MOTIONS.find((c) => c.id === cameraMotion)?.desc}
+                <span className="truncate rounded-full border border-[#89F336]/30 bg-[#89F336]/10 px-2 py-0.5 text-[9px] font-medium text-[#DDCAAF]">
+                  {CAMERA_MOTIONS.find((c) => c.id === cameraMotion)?.sub}
                 </span>
               </div>
 
-              {/* Elegant 2-Column Cinema Image Thumbnail Rig Cards */}
               <div className="grid grid-cols-2 gap-2">
                 {CAMERA_MOTIONS.map((cam) => {
                   const active = cameraMotion === cam.id;
@@ -585,43 +861,22 @@ function StudioContent() {
                       key={cam.id}
                       type="button"
                       onClick={() => setCameraMotion(cam.id)}
-                      className={`group relative flex items-center gap-2.5 overflow-hidden rounded-xl border p-2 text-left transition-all duration-300 ${
+                      className={`group relative flex items-center gap-2 overflow-hidden rounded-xl border p-1.5 text-left transition-all duration-300 ${
                         active
-                          ? "border-[#FF36A6]/80 bg-gradient-to-r from-[#1393CB]/15 via-[#0F1016] to-[#FF36A6]/15 text-white shadow-[0_0_20px_rgba(255,54,166,0.18)]"
-                          : "border-[#DDCAAF]/10 bg-[#0B0B0F] text-neutral-400 hover:border-[#DDCAAF]/30 hover:bg-[#111117] hover:text-white"
+                          ? "border-[#89F336]/80 bg-gradient-to-r from-[#1393CB]/15 via-[#0F1016] to-[#89F336]/15 text-white"
+                          : "border-[#DDCAAF]/10 bg-[#0B0B0F] text-neutral-400 hover:border-[#DDCAAF]/30 hover:text-white"
                       }`}
                     >
-                      {/* Live Animated Cinema Thumbnail */}
-                      <div
-                        className={`relative h-9 w-12 shrink-0 overflow-hidden rounded-lg border transition-colors ${
-                          active
-                            ? "border-[#FF36A6]"
-                            : "border-[#DDCAAF]/20 group-hover:border-[#1393CB]"
-                        }`}
-                      >
+                      <div className="relative h-8 w-10 shrink-0 overflow-hidden rounded-md border border-white/15">
                         <img
                           src={CAMERA_PREVIEW_IMG}
                           alt={cam.label}
-                          className={`h-full w-full object-cover transition-transform duration-700 ease-out ${cam.anim}`}
+                          className={`h-full w-full object-cover transition-transform duration-700 ${cam.anim}`}
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
                       </div>
-
-                      {/* Label + Sub-Tag */}
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="truncate text-[11px] font-semibold tracking-tight">
-                            {cam.label}
-                          </span>
-                          {active && (
-                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#FF36A6] shadow-[0_0_6px_#FF36A6]" />
-                          )}
-                        </div>
-                        <span
-                          className={`font-mono block text-[9px] uppercase ${
-                            active ? "text-[#1393CB]" : "text-neutral-500"
-                          }`}
-                        >
+                        <span className="block truncate text-[11px] font-semibold">{cam.label}</span>
+                        <span className="font-mono block text-[9px] text-neutral-500 uppercase">
                           {cam.sub}
                         </span>
                       </div>
@@ -632,42 +887,66 @@ function StudioContent() {
             </div>
           )}
 
-          {errorMsg && (
-            <p className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
-              {errorMsg}
-            </p>
-          )}
+          {/* Seed Lock & Negative Prompt Drawer */}
+          <div className="mt-4 rounded-xl border border-[#DDCAAF]/12 bg-[#0D0D11] p-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSeedLocked(!seedLocked)}
+                  className={`flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[10px] font-bold transition ${
+                    seedLocked
+                      ? "border-[#1393CB] bg-[#1393CB]/15 text-[#1393CB]"
+                      : "border-white/10 bg-black/50 text-neutral-400 hover:text-white"
+                  }`}
+                  title="Lock Seed for reproducible generation"
+                >
+                  {seedLocked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+                  Seed: {seed}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSeed(Math.floor(100000 + Math.random() * 899999))}
+                  className="rounded-md border border-white/10 bg-black/50 p-1 text-neutral-400 hover:text-white"
+                  title="Randomize Seed"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                </button>
+              </div>
 
-          {/* Generate CTA */}
-          <button
-            type="button"
-            onClick={handleGenerate}
-            disabled={isGenerating}
-            className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[#1393CB] py-3.5 text-sm font-bold text-black shadow-[0_0_25px_rgba(19,147,203,0.35)] transition hover:bg-[#1aa7e5] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isGenerating ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Rendering {activeMode.label}...
-              </>
-            ) : (
-              <>
-                <Wand2 className="h-4 w-4" />
-                Generate {activeMode.label}
-              </>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedDrawer(!showAdvancedDrawer)}
+                className="text-[10px] font-semibold text-[#DDCAAF] hover:text-[#1393CB]"
+              >
+                {showAdvancedDrawer ? "Hide Negative" : "Negative Prompt"}
+              </button>
+            </div>
+
+            {showAdvancedDrawer && (
+              <div className="mt-2.5 border-t border-white/10 pt-2.5">
+                <label className="mb-1 block font-mono text-[9px] text-neutral-400 uppercase">
+                  Exclude Artifacts (Negative Prompt)
+                </label>
+                <input
+                  type="text"
+                  value={negativePrompt}
+                  onChange={(e) => setNegativePrompt(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-black/70 px-2.5 py-1.5 text-xs text-neutral-300 focus:border-[#1393CB] focus:outline-none"
+                />
+              </div>
             )}
-          </button>
+          </div>
         </aside>
 
-        {/* RIGHT CANVAS STAGE (With 16px Blueprint Grid + Cinema Glow) */}
+        {/* 3. CENTER CINEMA STAGE + BOTTOM DIRECTOR PROMPT CONSOLE */}
         <main
-          className="relative flex flex-1 flex-col justify-between p-6"
+          className="relative flex min-w-0 flex-1 flex-col justify-between p-5"
           style={{
             background:
               "radial-gradient(110% 70% at 50% 0%, rgba(19, 147, 203, 0.16) 0%, rgba(109, 44, 21, 0.14) 40%, #030305 100%)",
           }}
         >
-          {/* Fine 16px Blueprint Grid */}
           <div
             className="pointer-events-none absolute inset-0 opacity-[0.08]"
             style={{
@@ -678,32 +957,33 @@ function StudioContent() {
           />
 
           {/* Top Canvas Status Bar */}
-          <div className="relative z-10 mb-4 flex items-center justify-between">
+          <div className="relative z-10 mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-[#1393CB]" />
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#1393CB]" />
               <span className="font-mono text-xs text-neutral-300">
-                STAGE • {resolution}
-                {!isImageOnly ? ` • ${durationSec}S` : ""} • {aspectRatio} • {outputCount}X
+                {isPureAudio
+                  ? `AUDIO STAGE • ${audioFormat} • ${durationSec}S • ${emotionStyle.toUpperCase()} • SEED ${seed}`
+                  : `VIEWPORT • ${resolution}${!isImageOnly ? ` • ${durationSec}S` : ""} • ${aspectRatio} • SEED ${seed}`}
               </span>
             </div>
-            <div className="flex items-center gap-2 text-xs text-[#DDCAAF]">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#1393CB]" />
-              <span>{activeMode.label}</span>
-            </div>
+
+            {savedToVaultToast && (
+              <span className="flex items-center gap-1.5 rounded-full border border-[#1393CB]/50 bg-[#1393CB]/20 px-3 py-1 font-mono text-[11px] font-bold text-[#1393CB]">
+                <Check className="h-3.5 w-3.5" /> Saved to Vault as {savedToVaultToast}
+              </span>
+            )}
+
+            {actionToast && (
+              <span className="flex items-center gap-1.5 rounded-full border border-[#89F336]/50 bg-[#89F336]/20 px-3 py-1 font-mono text-[11px] font-bold text-[#DDCAAF]">
+                <Sparkles className="h-3.5 w-3.5 text-[#89F336]" /> {actionToast}
+              </span>
+            )}
           </div>
 
-          {/* Center Output Viewport */}
-          <div className="relative z-10 flex flex-1 items-center justify-center rounded-2xl border border-[#DDCAAF]/15 bg-[#0A0A0E]/85 p-6 backdrop-blur-md">
+          {/* Center Output Stage */}
+          <div className="relative z-10 flex flex-1 flex-col items-center justify-center rounded-2xl border border-[#DDCAAF]/15 bg-[#0A0A0E]/85 p-5 backdrop-blur-md">
             {isGenerating ? (
-              <div className="flex flex-col items-center text-center">
-                <div className="h-12 w-12 animate-spin rounded-full border-2 border-[#1393CB] border-t-transparent" />
-                <p className="mt-4 text-sm font-semibold text-[#DDCAAF]">
-                  GRUMAN Engine is rendering your scene...
-                </p>
-                <p className="font-mono mt-1 text-[11px] text-neutral-500">
-                  {activeMode.engine} • {cameraMotion}
-                </p>
-              </div>
+              <RadialVortexLoader />
             ) : currentResult ? (
               <div className="flex w-full max-w-4xl flex-col items-center">
                 <div className="relative w-full overflow-hidden rounded-xl border border-[#DDCAAF]/20 bg-black shadow-2xl">
@@ -711,106 +991,302 @@ function StudioContent() {
                     <img
                       src={currentResult.url}
                       alt={currentResult.prompt}
-                      className="max-h-[480px] w-full object-contain"
+                      className="max-h-[410px] w-full object-contain"
                     />
                   )}
                   {currentResult.type === "video" && (
                     <video
+                      ref={(el) => {
+                        mediaRef.current = el;
+                      }}
                       src={currentResult.url}
                       controls
                       autoPlay
                       loop
-                      className="max-h-[480px] w-full object-contain"
+                      onPlay={() => setIsPlayingMedia(true)}
+                      onPause={() => setIsPlayingMedia(false)}
+                      onTimeUpdate={(e) => setMediaCurrentTime(e.currentTarget.currentTime)}
+                      onLoadedMetadata={(e) => setMediaRealDuration(e.currentTarget.duration)}
+                      className="max-h-[410px] w-full object-contain"
                     />
                   )}
                   {currentResult.type === "audio" && (
-                    <div className="flex flex-col items-center justify-center p-14">
-                      <AudioLines className="mb-4 h-12 w-12 text-[#1393CB]" />
-                      <audio src={currentResult.url} controls className="w-full max-w-md" />
+                    <div className="flex flex-col items-center justify-center bg-gradient-to-br from-[#061822] via-[#0B0C10] to-[#220B17] p-12">
+                      <AudioLines className="mb-3 h-12 w-12 text-[#1393CB]" />
+                      <span className="font-mono mb-4 text-xs text-[#DDCAAF]">
+                        {voicePersona.label.toUpperCase()} • {audioFormat}
+                      </span>
+                      <audio
+                        ref={(el) => {
+                          mediaRef.current = el;
+                        }}
+                        src={currentResult.url}
+                        controls
+                        onPlay={() => setIsPlayingMedia(true)}
+                        onPause={() => setIsPlayingMedia(false)}
+                        onTimeUpdate={(e) => setMediaCurrentTime(e.currentTarget.currentTime)}
+                        onLoadedMetadata={(e) => setMediaRealDuration(e.currentTarget.duration)}
+                        className="w-full max-w-md"
+                      />
                     </div>
                   )}
                 </div>
 
-                {/* Output Metadata & Pipeline Actions */}
-                <div className="mt-4 flex w-full flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-[#6D2C15]/50 px-2 py-0.5 text-[10px] font-bold text-[#DDCAAF]">
-                        {currentResult.mode}
-                      </span>
-                      <span className="font-mono text-[11px] text-[#1393CB]">
-                        {currentResult.specs}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-neutral-400">{currentResult.prompt}</p>
-                  </div>
+                {/* Real Playback-Synced Scrubber for Video & Audio */}
+                {(currentResult.type === "video" || currentResult.type === "audio") && (
+                  <ProAudioWaveform
+                    isPlaying={isPlayingMedia}
+                    onTogglePlay={handleToggleMediaPlay}
+                    progressPercent={progressPercent}
+                    onSeek={handleSeekMedia}
+                    currentTimeSec={mediaCurrentTime}
+                    durationSec={mediaRealDuration || durationSec}
+                  />
+                )}
 
-                  <div className="flex items-center gap-2">
+                {/* Post-Production Action Pills Bar */}
+                <div className="mt-3 flex w-full flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {currentResult.type === "video" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDurationSec((d) => Math.min(30, d + 5));
+                          triggerStageAction("Prototype UI: Duration set +5s for next render");
+                        }}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] font-semibold text-neutral-200 transition hover:border-[#1393CB] hover:text-white"
+                      >
+                        <FastForward className="h-3.5 w-3.5 text-[#1393CB]" />
+                        Extend +5s
+                      </button>
+                    )}
+
+                    {currentResult.type !== "audio" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResolution("4K");
+                          triggerStageAction("Prototype UI: 4K preset selected for next render");
+                        }}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] font-semibold text-neutral-200 transition hover:border-[#1393CB] hover:text-white"
+                      >
+                        <Maximize2 className="h-3.5 w-3.5 text-[#1393CB]" />
+                        4K Upscale
+                      </button>
+                    )}
+
                     {currentResult.type === "image" && (
                       <button
                         type="button"
                         onClick={() => handleAnimateImage(currentResult.url)}
-                        className="flex items-center gap-1.5 rounded-full border border-[#1393CB] bg-[#1393CB]/15 px-4 py-2 text-xs font-semibold text-[#1393CB] transition hover:bg-[#1393CB] hover:text-black"
+                        className="flex items-center gap-1.5 rounded-lg border border-[#1393CB]/50 bg-[#1393CB]/15 px-3 py-1.5 text-[11px] font-semibold text-[#1393CB] transition hover:bg-[#1393CB] hover:text-black"
                       >
-                        Animate to Video
+                        Animate Frame
                         <ArrowRight className="h-3.5 w-3.5" />
                       </button>
                     )}
 
-                    <a
-                      href={currentResult.url}
-                      download
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center gap-2 rounded-full bg-[#DDCAAF] px-4 py-2 text-xs font-bold text-black transition hover:bg-white"
+                    <button
+                      type="button"
+                      onClick={() => handleSaveOutputToVault(currentResult)}
+                      className="flex items-center gap-1.5 rounded-lg border border-[#89F336]/40 bg-[#89F336]/10 px-3 py-1.5 text-[11px] font-semibold text-[#DDCAAF] transition hover:border-[#89F336] hover:bg-[#89F336]/20"
                     >
-                      <Download className="h-3.5 w-3.5" />
-                      Download
-                    </a>
+                      <BookmarkPlus className="h-3.5 w-3.5 text-[#89F336]" />
+                      Save to Vault (@tag)
+                    </button>
                   </div>
+
+                  <a
+                    href={currentResult.url}
+                    download
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1.5 rounded-lg bg-[#DDCAAF] px-4 py-1.5 text-xs font-bold text-black transition hover:bg-white"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download
+                  </a>
                 </div>
               </div>
             ) : (
-              <div className="max-w-sm text-center">
+              <div className="max-w-md text-center">
                 <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-[#1393CB]/30 bg-[#1393CB]/10 text-[#1393CB]">
                   <Sparkles className="h-6 w-6" />
                 </div>
-                <h2 className="text-2xl font-bold text-white uppercase">GRUMAN Canvas Ready</h2>
+                <h2 className="text-xl font-bold tracking-wide text-white uppercase">
+                  GRUMAN Cinema Stage
+                </h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-neutral-400">
-                  Configure your modality, resolution, and camera movement on the left, then click Generate.
+                  Type your prompt below, tag saved assets with <span className="font-mono text-[#1393CB]">@</span>, or configure your director controls on the left.
                 </p>
               </div>
             )}
           </div>
 
-          {/* Session History Strip */}
-          {history.length > 0 && (
-            <div className="relative z-10 mt-4">
-              <p className="mb-2 text-[11px] font-semibold tracking-wider text-[#DDCAAF] uppercase">
-                Session Creations
+          {/* Bottom Director Prompt Dock */}
+          <div className="relative z-30 mt-4 rounded-2xl border border-[#DDCAAF]/20 bg-[#0D0D12]/95 p-3 shadow-[0_15px_50px_rgba(0,0,0,0.85)] backdrop-blur-xl">
+            <div className="relative flex-1">
+              {(() => {
+                const match = prompt.match(/(?:^|\s)(@[a-zA-Z0-9_]*)$/);
+                if (!match) return null;
+                return (
+                  <PromptReferenceDropdown
+                    query={match[1]}
+                    onSelect={(tag) => {
+                      setPrompt((prev) =>
+                        prev.replace(/(?:^|\s)(@[a-zA-Z0-9_]*)$/, (m) =>
+                          m.startsWith(" ") ? ` ${tag} ` : `${tag} `
+                        )
+                      );
+                    }}
+                  />
+                );
+              })()}
+
+              <textarea
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder={
+                  isPureAudio
+                    ? "Describe voiceover dialogue, sound effects, or ambient score..."
+                    : `Describe your ${activeMode.label.toLowerCase()} scene, or type @ to insert Vault assets...`
+                }
+                rows={2}
+                className="w-full resize-none bg-transparent text-xs text-white placeholder-neutral-500 focus:outline-none sm:text-sm"
+              />
+            </div>
+
+            {errorMsg && (
+              <p className="mt-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs text-red-400">
+                {errorMsg}
               </p>
-              <div className="flex gap-3 overflow-x-auto pb-1">
-                {history.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setCurrentResult(item)}
-                    className="flex shrink-0 items-center gap-2.5 rounded-xl border border-[#DDCAAF]/15 bg-[#0A0A0E] px-3 py-2 text-left transition hover:border-[#1393CB]"
-                  >
-                    <span className="h-2 w-2 rounded-full bg-[#1393CB]" />
-                    <div>
-                      <p className="text-xs font-semibold text-white">{item.mode}</p>
-                      <p className="max-w-[140px] truncate text-[10px] text-neutral-400">
-                        {item.prompt}
-                      </p>
-                    </div>
-                  </button>
-                ))}
+            )}
+
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleEnhancePrompt}
+                  disabled={isEnhancing}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#1393CB]/40 bg-[#1393CB]/15 px-3 py-1.5 text-xs font-semibold text-[#1393CB] transition hover:bg-[#1393CB] hover:text-black"
+                >
+                  <Sparkles className={`h-3.5 w-3.5 ${isEnhancing ? "animate-spin" : ""}`} />
+                  {isEnhancing ? "Enhancing..." : "AI Enhance"}
+                </button>
+
+                <span className="hidden items-center gap-1 rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 font-mono text-[10px] text-neutral-400 sm:flex">
+                  <Layers className="h-3 w-3 text-[#1393CB]" />
+                  {isPureAudio
+                    ? `${activeMode.label} • ${audioFormat}`
+                    : `${activeMode.label} • ${aspectRatio}`}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleGenerate}
+                disabled={isGenerating}
+                className="flex items-center gap-2 rounded-xl bg-[#1393CB] px-6 py-2 text-xs font-bold text-black shadow-[0_0_25px_rgba(19,147,203,0.45)] transition hover:bg-[#1aa7e5] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Rendering ({renderProgress}%)
+                  </>
+                ) : (
+                  <>
+                    <Wand2 className="h-3.5 w-3.5" />
+                    Generate ({activeMode.id.includes("v") ? "15 Cr" : activeMode.id.includes("a") ? "3 Cr" : "2 Cr"})
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </main>
+
+        {/* 4. RIGHT RAIL — RENDER QUEUE & SESSION HISTORY */}
+        <aside className="w-full shrink-0 border-t border-[#DDCAAF]/12 bg-[#07070A] p-4 xl:h-screen xl:w-[270px] xl:overflow-y-auto xl:border-t-0 xl:border-l">
+          <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2.5">
+            <span className="font-mono text-[11px] font-bold tracking-wider text-[#DDCAAF] uppercase">
+              Render Queue
+            </span>
+            <span className="rounded bg-[#1393CB]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#1393CB]">
+              {isGenerating ? "1 ACTIVE" : "IDLE"}
+            </span>
+          </div>
+
+          {isGenerating ? (
+            <div className="mb-4 rounded-xl border border-[#1393CB]/50 bg-[#1393CB]/10 p-3">
+              <div className="flex items-center justify-between text-xs font-semibold text-white">
+                <span className="truncate">{activeMode.label}</span>
+                <span className="font-mono text-[#1393CB]">{renderProgress}%</span>
+              </div>
+              <p className="mt-1 truncate text-[10px] text-neutral-300">Prototype Queue Preview</p>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/60">
+                <div
+                  className="h-full rounded-full bg-[#1393CB] transition-all duration-300"
+                  style={{ width: `${renderProgress}%` }}
+                />
               </div>
             </div>
+          ) : (
+            <div className="mb-4 rounded-xl border border-white/10 bg-[#0C0C10] p-3 text-center">
+              <Clock className="mx-auto h-4 w-4 text-neutral-500" />
+              <p className="mt-1 text-[11px] text-neutral-400">No active jobs</p>
+            </div>
           )}
-        </main>
+
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-[11px] font-bold tracking-wider text-[#DDCAAF] uppercase">
+              Recent Creations
+            </span>
+            <span className="font-mono text-[10px] text-neutral-500">{history.length}</span>
+          </div>
+
+          {history.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-white/10 p-4 text-center text-[11px] text-neutral-500">
+              Your generated images, videos & audio tracks will appear here.
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 xl:grid-cols-1">
+              {history.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setCurrentResult(item)}
+                  className={`group overflow-hidden rounded-xl border text-left transition ${
+                    currentResult?.id === item.id
+                      ? "border-[#1393CB] bg-[#1393CB]/10"
+                      : "border-white/10 bg-[#0C0C10] hover:border-[#DDCAAF]/30"
+                  }`}
+                >
+                  <div className="relative aspect-video w-full overflow-hidden bg-black">
+                    {item.type === "audio" ? (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#061822] to-[#220B17]">
+                        <AudioLines className="h-6 w-6 text-[#1393CB]" />
+                      </div>
+                    ) : (
+                      <img
+                        src={item.url}
+                        alt={item.prompt}
+                        className="h-full w-full object-cover opacity-85 transition group-hover:scale-105 group-hover:opacity-100"
+                      />
+                    )}
+                    <span className="absolute bottom-1.5 left-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#1393CB]">
+                      {item.modeId.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="p-2">
+                    <p className="truncate text-[11px] font-medium text-white">{item.prompt}</p>
+                    <p className="font-mono mt-0.5 text-[9px] text-neutral-500">{item.specs}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </aside>
       </div>
+
       <CreditModal
         isOpen={showCreditsModal}
         onClose={() => setShowCreditsModal(false)}

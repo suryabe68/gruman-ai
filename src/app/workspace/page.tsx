@@ -7,6 +7,9 @@ import { useAuth } from "@/context/AuthContext";
 import CreditModal from "@/components/CreditModal";
 import PromptReferenceDropdown from "@/components/PromptReferenceDropdown";
 import AccountPopover from "@/components/AccountPopover";
+import { VIDEO_SAMPLES, VideoSampleItem } from "@/data/videoSamples";
+import SampleVideoCard from "@/components/SampleVideoCard";
+import SampleLightboxModal from "@/components/SampleLightboxModal";
 import {
   Home,
   Sparkles,
@@ -22,16 +25,15 @@ import {
   SlidersHorizontal,
   Search,
   Upload,
-  Play,
   ChevronDown,
   Wand2,
   Code2,
-  User,
   Layers,
   Clapperboard,
   Palette,
   Music,
   Camera,
+  RotateCcw,
 } from "lucide-react";
 
 const MODALITY_OPTIONS = [
@@ -93,57 +95,22 @@ const QUICK_TOOL_TILES = [
   },
 ];
 
-const EXPLORE_FEED = [
-  {
-    id: 1,
-    title: "Gilded Ballroom Symphony",
-    mode: "t2v",
-    type: "video",
-    image: "https://images.unsplash.com/photo-1519167758481-83f550bb49b3?q=80&w=800&auto=format&fit=crop",
-    prompt: "Cinematic tracking shot inside a golden chandelier ballroom, 4K",
-  },
-  {
-    id: 2,
-    title: "Editorial Warm Portrait",
-    mode: "t2i",
-    type: "image",
-    image: "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?q=80&w=800&auto=format&fit=crop",
-    prompt: "Close-up studio portrait with warm sand sunlight, shallow depth of field",
-  },
-  {
-    id: 3,
-    title: "Midnight Neon Horizon",
-    mode: "i2v",
-    type: "video",
-    image: "https://images.unsplash.com/photo-1542051841857-5f90071e7989?q=80&w=800&auto=format&fit=crop",
-    prompt: "Slow camera push through futuristic night street, reflections",
-  },
-  {
-    id: 4,
-    title: "Dune Sandstorm Odyssey",
-    mode: "t2v",
-    type: "video",
-    image: "https://images.unsplash.com/photo-1509316785289-025f5b846b35?q=80&w=800&auto=format&fit=crop",
-    prompt: "Sweeping aerial drone shot over desert dunes at twilight",
-  },
-];
-
 export default function GrumanAppHome() {
-  const { user, signOut } = useAuth();
+  const { user } = useAuth();
   const [showCreditsModal, setShowCreditsModal] = useState(false);
   const router = useRouter();
+
   useEffect(() => {
     const saved = localStorage.getItem("gruman_ai_user_v1");
     if (!saved) {
       router.replace("/auth?redirect=/workspace");
     }
   }, [router]);
-  const [activeRail, setActiveRail] = useState("Home");
+
   const [selectedModality, setSelectedModality] = useState(MODALITY_OPTIONS[0]);
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
 
-  // Detailed Generation Parameters (Kling-style Popover State)
   const [resolutionMode, setResolutionMode] = useState<"720p" | "1080p" | "4K">("720p");
   const [dynamicRange, setDynamicRange] = useState<"Standard" | "HDR" | "Spatial">("Standard");
   const [durationSec, setDurationSec] = useState<number>(5);
@@ -154,11 +121,11 @@ export default function GrumanAppHome() {
   const [prompt, setPrompt] = useState("");
   const [activeFeedTab, setActiveFeedTab] = useState("Recommended");
   const [feedSearch, setFeedSearch] = useState("");
+  const [previewSample, setPreviewSample] = useState<VideoSampleItem | null>(null);
 
   const settingsRef = useRef<HTMLDivElement>(null);
   const modeRef = useRef<HTMLDivElement>(null);
 
-  // Close popovers when clicking outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
@@ -173,24 +140,48 @@ export default function GrumanAppHome() {
   }, []);
 
   const handleLaunchGenerate = () => {
+    const normalizedRatio = aspectRatio === "Auto" ? "16:9" : aspectRatio;
+    const mappedCamera = cameraMotion === "FPV Orbit" ? "FPV Drone" : cameraMotion;
     const params = new URLSearchParams({
       mode: selectedModality.id,
-      ratio: aspectRatio,
+      ratio: normalizedRatio,
       res: resolutionMode,
       duration: durationSec.toString(),
       count: outputCount.toString(),
+      camera: mappedCamera,
       ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
     });
     router.push(`/studio?${params.toString()}`);
   };
+
+  const filteredSamples = VIDEO_SAMPLES.filter((item) => {
+    const matchesSearch =
+      item.title.toLowerCase().includes(feedSearch.toLowerCase()) ||
+      item.prompt.toLowerCase().includes(feedSearch.toLowerCase()) ||
+      item.creator.toLowerCase().includes(feedSearch.toLowerCase()) ||
+      item.tag.toLowerCase().includes(feedSearch.toLowerCase());
+
+    if (!matchesSearch) return false;
+    if (activeFeedTab === "Recommended") return true;
+    if (activeFeedTab === "Cinema") {
+      return ["Cinema 4K", "Dolly In", "Hyperlapse"].includes(item.tag);
+    }
+    if (activeFeedTab === "Aerial & VFX") {
+      return ["Drone Rig", "Macro VFX"].includes(item.tag);
+    }
+    if (activeFeedTab === "Nature & Slow-Mo") {
+      return ["Slow-Mo", "Dolly In"].includes(item.tag);
+    }
+    return true;
+  });
 
   const ActiveModeIcon = selectedModality.icon;
   const isImageOnly = selectedModality.id === "t2i" || selectedModality.id === "a2i";
 
   return (
     <div className="flex min-h-screen w-full bg-[#000000] text-white selection:bg-[#1393CB] selection:text-black">
-     {/* LEFT FIXED SLIM ICON SIDEBAR */}
-      <aside className="sticky top-0 z-40 flex h-screen w-[72px] shrink-0 flex-col items-center justify-between border-r border-[#DDCAAF]/10 bg-[#050507] py-4">
+      {/* LEFT FIXED SLIM ICON SIDEBAR */}
+      <aside className="sticky top-0 z-40 hidden h-screen w-[72px] shrink-0 flex-col items-center justify-between border-r border-[#DDCAAF]/10 bg-[#050507] py-4 sm:flex">
         <div className="flex flex-col items-center gap-6">
           <Link
             href="/"
@@ -245,11 +236,11 @@ export default function GrumanAppHome() {
 
           <AccountPopover onOpenCredits={() => setShowCreditsModal(true)} />
 
-         <button
+          <button
             type="button"
             onClick={() => setShowCreditsModal(true)}
             className="w-13 rounded-xl border border-[#6D2C15] bg-[#6D2C15]/25 py-1.5 text-center transition hover:border-[#1393CB]"
-            title="Top Up Credits"
+            title="Top Up Credits (Prototype Local Balance)"
           >
             <p className="text-[9px] text-[#DDCAAF]/80">
               {user && user.credits > 0 ? "Credits" : "Sample"}
@@ -265,9 +256,33 @@ export default function GrumanAppHome() {
         </div>
       </aside>
 
+      {/* MOBILE BOTTOM NAVIGATION BAR */}
+      <nav className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-around border-t border-[#DDCAAF]/15 bg-[#050507]/95 py-2 backdrop-blur-xl sm:hidden">
+        <Link href="/workspace" className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-[#1393CB]">
+          <Home className="h-4 w-4" />
+          <span>Home</span>
+        </Link>
+        <Link href="/studio" className="flex flex-col items-center gap-0.5 text-[10px] text-neutral-400">
+          <Sparkles className="h-4 w-4" />
+          <span>Studio</span>
+        </Link>
+        <Link href="/assets" className="flex flex-col items-center gap-0.5 text-[10px] text-neutral-400">
+          <FolderOpen className="h-4 w-4" />
+          <span>Assets</span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => setShowCreditsModal(true)}
+          className="flex flex-col items-center gap-0.5 text-[10px] font-bold text-[#DDCAAF]"
+        >
+          <span>{user && user.credits > 0 ? `${user.credits} Cr` : "1 Free"}</span>
+          <span className="text-[9px] text-neutral-500">Credits</span>
+        </button>
+      </nav>
+
       {/* MAIN FULL-WIDTH WORKSPACE AREA */}
       <div
-        className="relative flex min-w-0 flex-1 flex-col overflow-x-hidden"
+        className="relative flex min-w-0 flex-1 flex-col overflow-x-hidden pb-16 sm:pb-0"
         style={{
           background:
             "radial-gradient(120% 70% at 50% -10%, rgba(19, 147, 203, 0.34) 0%, rgba(109, 44, 21, 0.30) 38%, rgba(12, 12, 16, 0.96) 72%, #030305 100%)",
@@ -296,7 +311,6 @@ export default function GrumanAppHome() {
                 "radial-gradient(circle, rgba(109, 44, 21, 0.55) 0%, rgba(19, 147, 203, 0.18) 55%, transparent 80%)",
             }}
           />
-          {/* Fine 16px CAD-style Blueprint Grid */}
           <div
             className="absolute inset-0 opacity-[0.10]"
             style={{
@@ -330,33 +344,34 @@ export default function GrumanAppHome() {
                 <Plus className="h-5 w-5" />
                 <span className="mt-0.5 text-[9px]">Ref</span>
               </Link>
-              <div className="relative flex-1">
-  {(() => {
-    const match = prompt.match(/(?:^|\s)(@[a-zA-Z0-9_]*)$/);
-    if (!match) return null;
-    return (
-      <PromptReferenceDropdown
-        query={match[1]}
-        onSelect={(tag) => {
-          setPrompt((prev) =>
-            prev.replace(/(?:^|\s)(@[a-zA-Z0-9_]*)$/, (m) =>
-              m.startsWith(" ") ? ` ${tag} ` : `${tag} `
-            )
-          );
-        }}
-      />
-    );
-  })()}
 
-  <textarea
-    value={prompt}
-    onChange={(e) => setPrompt(e.target.value)}
-    placeholder="Describe your scene or type @ to tag assets..."
-    rows={3}
-    className="w-full resize-none bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none"
-  />
-</div>
-</div>
+              <div className="relative flex-1">
+                {(() => {
+                  const match = prompt.match(/(?:^|\s)(@[a-zA-Z0-9_]*)$/);
+                  if (!match) return null;
+                  return (
+                    <PromptReferenceDropdown
+                      query={match[1]}
+                      onSelect={(tag) => {
+                        setPrompt((prev) =>
+                          prev.replace(/(?:^|\s)(@[a-zA-Z0-9_]*)$/, (m) =>
+                            m.startsWith(" ") ? ` ${tag} ` : `${tag} `
+                          )
+                        );
+                      }}
+                    />
+                  );
+                })()}
+
+                <textarea
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder="Describe your scene or type @ to tag assets..."
+                  rows={3}
+                  className="w-full resize-none bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none"
+                />
+              </div>
+            </div>
 
             {/* Bottom Control Bar inside Prompt Box */}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#DDCAAF]/10 pt-3">
@@ -411,7 +426,7 @@ export default function GrumanAppHome() {
                   {selectedModality.engine}
                 </span>
 
-                {/* 3. Detailed Parameter Pill + Kling-Style Floating Popover */}
+                {/* 3. Detailed Parameter Pill */}
                 <div className="relative" ref={settingsRef}>
                   <button
                     type="button"
@@ -437,10 +452,8 @@ export default function GrumanAppHome() {
                     />
                   </button>
 
-                  {/* DETAILED FLOATING POPOVER PANEL (Matches your Screenshot) */}
                   {showSettingsMenu && (
-                    <div className="absolute top-full left-0 z-50 mt-2.5 w-[340px] rounded-2xl border border-[#DDCAAF]/20 bg-[#141418]/98 p-4 shadow-[0_25px_70px_rgba(0,0,0,0.95)] backdrop-blur-2xl sm:w-[370px]">
-                      {/* Section 1: Mode / Resolution */}
+                    <div className="absolute top-full left-0 z-50 mt-2.5 w-[310px] rounded-2xl border border-[#DDCAAF]/20 bg-[#141418]/98 p-4 shadow-[0_25px_70px_rgba(0,0,0,0.95)] backdrop-blur-2xl sm:w-[370px]">
                       <div>
                         <label className="mb-2 block text-[11px] font-medium text-neutral-400">
                           Mode
@@ -471,7 +484,6 @@ export default function GrumanAppHome() {
                         </div>
                       </div>
 
-                      {/* Section 2: Dynamic Range / Mastering */}
                       <div className="mt-3.5">
                         <label className="mb-2 block text-[11px] font-medium text-neutral-400">
                           Dynamic Range
@@ -502,7 +514,6 @@ export default function GrumanAppHome() {
                         </div>
                       </div>
 
-                      {/* Section 3: Duration Slider + Numeric Input (Hidden for Image-only modes) */}
                       {!isImageOnly && (
                         <div className="mt-3.5">
                           <div className="mb-1.5 flex items-center justify-between">
@@ -547,7 +558,6 @@ export default function GrumanAppHome() {
                         </div>
                       )}
 
-                      {/* Section 4: Ratio Selector with Visual Frame Icons */}
                       <div className="mt-3.5">
                         <label className="mb-2 block text-[11px] font-medium text-neutral-400">
                           Ratio
@@ -579,7 +589,6 @@ export default function GrumanAppHome() {
                         </div>
                       </div>
 
-                      {/* Section 5: Camera Motion (For Video Modes) */}
                       {selectedModality.id.includes("v") && (
                         <div className="mt-3.5">
                           <label className="mb-2 flex items-center gap-1 text-[11px] font-medium text-neutral-400">
@@ -605,7 +614,6 @@ export default function GrumanAppHome() {
                         </div>
                       )}
 
-                      {/* Section 6: Output Count (1, 2, 3, 4) */}
                       <div className="mt-3.5">
                         <label className="mb-2 block text-[11px] font-medium text-neutral-400">
                           Output
@@ -647,7 +655,6 @@ export default function GrumanAppHome() {
             </div>
           </div>
 
-          {/* Subtle Spec Tag below Prompt Box */}
           <div className="mt-2.5 flex items-center gap-2 text-[11px] text-neutral-400">
             <span className="rounded bg-[#6D2C15]/60 px-1.5 py-0.5 text-[9px] font-bold text-[#DDCAAF]">
               NEW
@@ -738,7 +745,7 @@ export default function GrumanAppHome() {
         <section className="relative z-10 mt-8 flex-1 px-6 pb-10">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4">
-              {["Recommended", "Cinema", "Portraits", "Soundscapes"].map((tab) => (
+              {["Recommended", "Cinema", "Aerial & VFX", "Nature & Slow-Mo"].map((tab) => (
                 <button
                   key={tab}
                   type="button"
@@ -774,37 +781,43 @@ export default function GrumanAppHome() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            {EXPLORE_FEED.filter((item) =>
-              item.title.toLowerCase().includes(feedSearch.toLowerCase())
-            ).map((item) => (
-              <Link
-                key={item.id}
-                href={`/studio?mode=${item.mode}&prompt=${encodeURIComponent(item.prompt)}`}
-                className="group relative aspect-[16/10] overflow-hidden rounded-xl border border-[#DDCAAF]/15 bg-[#0C0C0F]"
-              >
-                <img
-                  src={item.image}
-                  alt={item.title}
-                  className="h-full w-full object-cover opacity-85 transition duration-500 group-hover:scale-105 group-hover:opacity-100"
+          {filteredSamples.length > 0 ? (
+            <div className="columns-2 gap-3 sm:columns-3 lg:columns-4">
+              {filteredSamples.map((sample) => (
+                <SampleVideoCard
+                  key={sample.id}
+                  item={sample}
+                  onPreview={(item) => setPreviewSample(item)}
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-
-                {item.type === "video" && (
-                  <div className="absolute top-2.5 left-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-[#DDCAAF] backdrop-blur-md">
-                    <Play className="h-3 w-3 fill-current" />
-                  </div>
-                )}
-
-                <div className="absolute right-3 bottom-2.5 left-3">
-                  <p className="truncate text-xs font-semibold text-white">{item.title}</p>
-                  <p className="truncate text-[10px] text-neutral-400">{item.prompt}</p>
-                </div>
-              </Link>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-[#DDCAAF]/15 bg-[#0C0C0F]/80 py-14 text-center">
+              <p className="text-sm font-bold text-white">No matching samples found</p>
+              <p className="mt-1 text-xs text-neutral-400">
+                Try clearing your search query or switching back to Recommended.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setFeedSearch("");
+                  setActiveFeedTab("Recommended");
+                }}
+                className="mt-4 flex items-center gap-1.5 rounded-xl border border-[#1393CB]/40 bg-[#1393CB]/15 px-4 py-2 text-xs font-semibold text-[#1393CB] transition hover:bg-[#1393CB] hover:text-black"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset Filters
+              </button>
+            </div>
+          )}
         </section>
       </div>
+
+      <SampleLightboxModal
+        sample={previewSample}
+        onClose={() => setPreviewSample(null)}
+      />
+
       <CreditModal
         isOpen={showCreditsModal}
         onClose={() => setShowCreditsModal(false)}
