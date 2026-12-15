@@ -5,6 +5,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import {
+  requestRegistrationCode,
+  completeRegistration,
+  safeAuthRedirect,
+} from "@/lib/auth/auth-client";
+import {
   ArrowLeft,
   Sparkles,
   ShieldCheck,
@@ -18,48 +23,107 @@ import {
 function AuthContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const requestedRedirect = searchParams.get("redirect");
+  const redirectTarget = safeAuthRedirect(
+    searchParams.get("redirect")
+  );
 
-  const allowedRedirects = [
-  "/workspace",
-  "/studio",
-  "/assets",
-];
+  const {
+    user,
+    isDemoMode,
+    serverSession,
+    authLoading,
+    login,
+    googleLogin,
+    signInWithGoogle,
+    signInWithEmail,
+  } = useAuth();
 
-const redirectTarget =
-  requestedRedirect && allowedRedirects.includes(requestedRedirect)
-    ? requestedRedirect
-    : "/workspace";
-
- const {
-  user,
-  signInWithGoogle,
-  signInWithEmail,
-} = useAuth();
   const [email, setEmail] = useState("");
-  const [step, setStep] = useState<"email" | "otp">("email");
+  const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
   const [otp, setOtp] = useState("");
+  const [challengeId, setChallengeId] = useState("");
+  const [step, setStep] =
+    useState<"email" | "otp">("email");
+
+  const [registering, setRegistering] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
   useEffect(() => {
-  if (user) {
-    router.replace(redirectTarget);
-  }
-}, [user, router, redirectTarget]);
+    if (isDemoMode && user) {
+      router.replace(redirectTarget);
+    }
+  }, [user, isDemoMode, router, redirectTarget]);
 
-const handleGoogleLogin = () => {
-  signInWithGoogle();
-};
+  const handleGoogleLogin = async () => {
+    if (busy || authLoading) return;
 
-const handleEmailSubmit = (e: React.FormEvent) => {
-  e.preventDefault();
+    if (isDemoMode) {
+      signInWithGoogle();
+      return;
+    }
 
-  if (!email.trim()) return;
+    setBusy(true);
+    setMessage("");
 
-  if (step === "email") {
-    setStep("otp");
-  } else {
-    signInWithEmail(email.trim());
-  }
-};
+    try {
+      await googleLogin(redirectTarget);
+    } catch {
+      setMessage("Google sign-in is currently unavailable.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEmailSubmit = async (
+    e: React.FormEvent
+  ) => {
+    e.preventDefault();
+
+    if (busy || authLoading || !email.trim()) return;
+
+    setMessage("");
+
+    if (isDemoMode) {
+      signInWithEmail(email.trim());
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      if (!registering) {
+        await login(email, password);
+        setPassword("");
+        setMessage("Session verified. Workspace integration is pending.");
+      } else if (step === "email") {
+        const id = await requestRegistrationCode(email);
+        setChallengeId(id);
+        setStep("otp");
+        setMessage("If eligible, a verification code will be sent.");
+      } else {
+        await completeRegistration({
+          email,
+          fullName,
+          password,
+          challengeId,
+          otp,
+        });
+
+        setRegistering(false);
+        setStep("email");
+        setChallengeId("");
+        setOtp("");
+        setPassword("");
+        setMessage("Registration completed. Please sign in.");
+      }
+    } catch {
+      setMessage("Unable to complete the request. Please try again later.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="flex min-h-screen w-full bg-[#000000] text-white selection:bg-[#1393CB] selection:text-black">
@@ -112,6 +176,7 @@ const handleEmailSubmit = (e: React.FormEvent) => {
           <button
             type="button"
             onClick={handleGoogleLogin}
+              disabled={busy || authLoading}
             className="mt-6 flex w-full items-center justify-center gap-3 rounded-xl border border-[#DDCAAF]/25 bg-white px-4 py-3 text-xs font-bold text-black transition hover:bg-[#DDCAAF]"
           >
             <svg className="h-4 w-4" viewBox="0 0 24 24">
@@ -132,7 +197,7 @@ const handleEmailSubmit = (e: React.FormEvent) => {
                 d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
               />
             </svg>
-            Continue with Google
+            {isDemoMode ? "Open Google Demo" : "Continue with Google"}
           </button>
 
           <div className="my-5 flex items-center gap-3">
@@ -153,13 +218,56 @@ const handleEmailSubmit = (e: React.FormEvent) => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                    disabled={busy || step === "otp"}
+                    autoComplete="email"
+                    maxLength={254}
                   placeholder="name@studio.com"
                   className="w-full rounded-xl border border-[#DDCAAF]/15 bg-[#0D0D12] py-2.5 pr-4 pl-10 text-xs text-white placeholder-neutral-600 focus:border-[#1393CB] focus:outline-none"
                 />
               </div>
             </div>
 
-            {step === "otp" && (
+            {!isDemoMode && registering && (
+              <div>
+                <label htmlFor="fullName"
+                  className="mb-1.5 block text-[11px] font-semibold text-[#DDCAAF]">
+                  Full Name
+                </label>
+                <input
+                  id="fullName"
+                  required
+                  maxLength={200}
+                  autoComplete="name"
+                  value={fullName}
+                  disabled={busy}
+                  onChange={(e) => setFullName(e.target.value)}
+                  className="w-full rounded-xl border border-[#DDCAAF]/15 bg-[#0D0D12] px-4 py-2.5 text-xs text-white focus:border-[#1393CB] focus:outline-none"
+                />
+              </div>
+            )}
+
+            {!isDemoMode && (
+              <div>
+                <label htmlFor="password"
+                  className="mb-1.5 block text-[11px] font-semibold text-[#DDCAAF]">
+                  Password
+                </label>
+                <input
+                  id="password"
+                  type="password"
+                  required
+                  minLength={registering ? 15 : 1}
+                  maxLength={1024}
+                  autoComplete={registering ? "new-password" : "current-password"}
+                  value={password}
+                  disabled={busy}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full rounded-xl border border-[#DDCAAF]/15 bg-[#0D0D12] px-4 py-2.5 text-xs text-white focus:border-[#1393CB] focus:outline-none"
+                />
+              </div>
+            )}
+
+            {!isDemoMode && step === "otp" && (
               <div>
                 <label className="mb-1.5 block text-[11px] font-semibold text-[#1393CB]">
                   Enter 6-Digit Verification Code
@@ -168,6 +276,11 @@ const handleEmailSubmit = (e: React.FormEvent) => {
                   type="text"
                   required
                   maxLength={6}
+                  minLength={6}
+                  pattern="[0-9]{6}"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  disabled={busy}
                   value={otp}
                   onChange={(e) => setOtp(e.target.value)}
                   placeholder="123456"
@@ -178,12 +291,54 @@ const handleEmailSubmit = (e: React.FormEvent) => {
 
             <button
               type="submit"
+              disabled={busy || authLoading}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1393CB] py-3 text-xs font-bold text-black shadow-[0_0_25px_rgba(19,147,203,0.35)] transition hover:bg-[#1aa7e5]"
             >
-              {step === "email" ? "Send Access Code" : "Verify & Enter Workspace"}
+              {busy
+                ? "Please wait..."
+                : isDemoMode
+                  ? "Enter Demo Workspace"
+                  : registering
+                    ? step === "email"
+                      ? "Send Verification Code"
+                      : "Verify & Create Account"
+                    : "Sign In"}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </form>
+
+            {!isDemoMode && (
+              <button
+                type="button"
+                disabled={busy || authLoading}
+                onClick={() => {
+                  setRegistering(!registering);
+                  setStep("email");
+                  setChallengeId("");
+                  setOtp("");
+                  setPassword("");
+                  setMessage("");
+                }}
+                className="mt-4 text-xs text-[#1393CB] hover:underline"
+              >
+                {registering
+                  ? "Already registered? Sign in"
+                  : "New creator? Create an account"}
+              </button>
+            )}
+
+            {isDemoMode && (
+              <p className="mt-3 text-xs text-[#DDCAAF]">
+                Demo preview only. No real account or payment.
+              </p>
+            )}
+
+            {(message || serverSession) && (
+              <p role="status"
+                className="mt-3 text-xs leading-relaxed text-[#DDCAAF]">
+                {message || "Server session verified. Workspace integration is pending."}
+              </p>
+            )}
         </div>
 
         <div className="flex items-start gap-2.5 rounded-xl border border-[#DDCAAF]/10 bg-[#0A0A0E] p-3.5">

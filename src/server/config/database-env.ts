@@ -1,9 +1,14 @@
 import "server-only";
 import { z } from "zod";
 
-export type DatabaseRole = "app" | "worker" | "webhook";
+export type DatabaseRole = "app" | "worker" | "webhook" | "auth";
 
 const roleConfig = {
+  auth: {
+    env: "DATABASE_URL_AUTH",
+    username: "gruman_auth_user",
+    max: 5,
+  },
   app: {
     env: "DATABASE_URL_APP",
     username: "gruman_app_user",

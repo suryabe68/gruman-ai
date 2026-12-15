@@ -96,16 +96,32 @@ const QUICK_TOOL_TILES = [
 ];
 
 export default function GrumanAppHome() {
-  const { user } = useAuth();
+  const {
+    user,
+    isDemoMode,
+    serverSession,
+    authLoading,
+  } = useAuth();
   const [showCreditsModal, setShowCreditsModal] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
-    const saved = localStorage.getItem("gruman_ai_user_v1");
-    if (!saved) {
+    if (authLoading) return;
+
+    const hasIdentity = isDemoMode
+      ? user !== null
+      : serverSession !== null;
+
+    if (!hasIdentity) {
       router.replace("/auth?redirect=/workspace");
     }
-  }, [router, user]);
+  }, [
+    router,
+    user,
+    isDemoMode,
+    serverSession,
+    authLoading,
+  ]);
 
   const [selectedModality, setSelectedModality] = useState(MODALITY_OPTIONS[0]);
   const [showModeMenu, setShowModeMenu] = useState(false);

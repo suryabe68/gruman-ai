@@ -1033,10 +1033,12 @@ if (
           </div>
 
           {/* Center Output Stage */}
-          <div className="relative z-10 flex flex-1 flex-col items-center justify-center rounded-2xl border border-[#DDCAAF]/15 bg-[#0A0A0E]/85 p-5 backdrop-blur-md">
-            {isGenerating ? (
-              <RadialVortexLoader />
-            ) : currentResult ? (
+<div className="relative z-10 flex w-full min-w-0 max-w-full flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#DDCAAF]/15 bg-[#0A0A0E]/85 p-3 backdrop-blur-md sm:p-5">
+  {isGenerating ? (
+    <div className="relative flex w-full min-w-0 max-w-full items-center justify-center overflow-hidden">
+      <RadialVortexLoader />
+    </div>
+  ) : currentResult ? (
               <div className="flex w-full max-w-4xl flex-col items-center">
                 <div className="relative w-full overflow-hidden rounded-xl border border-[#DDCAAF]/20 bg-black shadow-2xl">
                   {currentResult.type === "image" && (
