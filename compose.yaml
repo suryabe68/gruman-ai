@@ -1,0 +1,38 @@
+name: gruman-ai
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: gruman-postgres
+    restart: unless-stopped
+
+    env_file:
+      - .env.docker.local
+
+    ports:
+      - "127.0.0.1:5432:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+    mem_limit: 1g
+    cpus: 2.0
+
+    networks:
+      - gruman_backend
+
+volumes:
+  postgres_data:
+
+networks:
+  gruman_backend:
+    driver: bridge
