@@ -114,34 +114,37 @@ export async function resolveCredits(
 
   const data = validateResolveInput(input);
 
-  return withTransaction(
-    "worker",
-    async (tx) => {
-      const result =
-        await tx.query<CreditResultRow>(
-          RESOLVE_SQL,
-          [
-            data.workspaceId,
-            data.reservationId,
-            data.captureCredits,
-            data.idempotencyKey,
-          ]
-        );
+  return executeCreditTransaction(
+    () => withTransaction(
+      "worker",
+      async (tx) => {
 
-      if (result.rows.length !== 1) {
-        throw new CreditEngineError(
-          "INVALID_CREDIT_RESPONSE"
+        const result =
+          await tx.query<CreditResultRow>(
+            RESOLVE_SQL,
+            [
+              data.workspaceId,
+              data.reservationId,
+              data.captureCredits,
+              data.idempotencyKey,
+            ]
+          );
+
+        if (result.rows.length !== 1) {
+          throw new CreditEngineError(
+            "INVALID_CREDIT_RESPONSE"
+          );
+        }
+
+        return validateResolutionResult(
+          result.rows[0].result,
+          data
         );
+      },
+      {
+        readOnly: false,
+        isolationLevel: "read committed",
       }
-
-      return validateResolutionResult(
-        result.rows[0].result,
-        data
-      );
-    },
-        {
-      readOnly: false,
-      isolationLevel: "read committed",
-    }
+    )
   );
 }
