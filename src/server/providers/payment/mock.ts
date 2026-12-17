@@ -1,71 +1,79 @@
 import "server-only";
 
-import {
-  createHash,
-} from "node:crypto";
+import { createHash } from "node:crypto";
 
 import {
-  assertMockPaymentAllowed,
+    getPaymentConfig,
+} from "../../config/payment-env";
+
+import {
+    assertMockPaymentAllowed,
 } from "../../security/payment-policy";
 
 import {
-  validatePaymentOrderInput,
-  toSafeSdkAmount,
+    validatePaymentOrderInput,
+    toSafeSdkAmount,
 } from "../../services/payment/validation";
 
 import {
-  type MockPaymentOrder,
+    PaymentError,
+    type MockPaymentOrder,
 } from "../../services/payment/types";
 
 export function createMockPaymentOrder(
-  input: unknown
+    input: unknown
 ): MockPaymentOrder {
 
-  assertMockPaymentAllowed(
-    process.env.NODE_ENV,
-    process.env.PAYMENT_MODE
-  );
+    assertMockPaymentAllowed(
+        process.env.NODE_ENV,
+        process.env.PAYMENT_MODE
+    );
 
-  const order =
-    validatePaymentOrderInput(input);
+    const config = getPaymentConfig();
 
-  toSafeSdkAmount(order.amountMinor);
+    if (config.mode !== "mock") {
+        throw new PaymentError(
+            "PAYMENT_MOCK_DISABLED"
+        );
+    }
 
-  const canonicalPayload =
-    JSON.stringify([
-      "gruman-mock-payment-v1",
-      order.internalOrderId,
-      order.amountMinor,
-      order.currency,
+    const order = validatePaymentOrderInput(input);
+
+    toSafeSdkAmount(order.amountMinor);
+
+    const canonicalPayload = JSON.stringify([
+        "gruman-mock-payment-v1",
+        order.internalOrderId,
+        order.amountMinor,
+        order.currency,
     ]);
 
-  const digest = createHash("sha256")
-    .update(canonicalPayload, "utf8")
-    .digest("hex");
+    const digest = createHash("sha256")
+        .update(canonicalPayload, "utf8")
+        .digest("hex");
 
-  return Object.freeze({
-    mode: "mock",
+    return Object.freeze({
+        mode: "mock",
+        provider: "mock",
 
-    provider: "mock",
+        providerOrderId:
+            `mock_order_${digest.slice(0, 32)}`,
 
-    providerOrderId:
-      `mock_order_${digest.slice(0, 32)}`,
+        internalOrderId:
+            order.internalOrderId,
 
-    internalOrderId:
-      order.internalOrderId,
+        amountMinor:
+            order.amountMinor,
 
-    amountMinor:
-      order.amountMinor,
+        currency:
+            order.currency,
 
-    currency:
-      order.currency,
+        status: "created",
 
-    status: "created",
+        paymentVerified: false,
 
-    paymentVerified: false,
+        settlementVerified: false,
 
-    settlementVerified: false,
-
-    creditAllocationAuthorized: false,
-  });
+        creditAllocationAuthorized: false,
+    });
 }
